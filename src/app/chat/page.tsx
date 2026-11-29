@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ChevronDown, Sparkles, ArrowDown, Copy, Check, Send, ImagePlus, X, Leaf, Menu, Plus, Trash2, MessageSquare } from "lucide-react";
+import { ChevronDown, Sparkles, ArrowDown, Copy, Check, Send, ImagePlus, X, Leaf, Menu, Plus, Trash2, MessageSquare, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { StoreNavbar } from "@/components/store-navbar";
 
@@ -415,6 +415,7 @@ export default function ChatPage() {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -639,6 +640,16 @@ export default function ChatPage() {
           images: imagesToSend,
         }),
       });
+      if (!res.ok) {
+        let detail = `Request failed (${res.status})`;
+        try {
+          const data = await res.json();
+          if (data?.error) detail = data.error;
+        } catch {
+          /* body was not JSON */
+        }
+        throw new Error(detail);
+      }
       if (!res.body) throw new Error("No response body");
 
       const reader = res.body.getReader();
@@ -728,7 +739,7 @@ export default function ChatPage() {
 
   return (
 
-    <div className="flex h-screen w-full overflow-hidden" style={{ background: C.bg }}>
+    <div className="flex h-screen w-full flex-col overflow-hidden" style={{ background: C.bg }}>
       <StoreNavbar />
       <style>{`
         .custom-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
@@ -747,10 +758,10 @@ export default function ChatPage() {
       )}
 
       {!isPending && session && (
-        <>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Session history sidebar */}
           <aside
-            className={`fixed inset-y-0 left-0 z-40 flex w-[280px] flex-none flex-col transition-transform duration-300 md:static md:z-auto md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}
+            className={`fixed inset-y-0 left-0 z-40 flex w-[280px] flex-none flex-col transition-transform duration-300 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"} ${historyCollapsed ? "md:hidden" : "md:static md:z-auto md:translate-x-0"}`}
             style={{ background: C.bgWarm, borderRight: `1px solid ${C.border}` }}
           >
             <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: `1px solid ${C.border}` }}>
@@ -838,6 +849,14 @@ export default function ChatPage() {
               }}
             >
               <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setHistoryCollapsed((c) => !c)}
+                  className="hidden h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 md:flex"
+                  style={{ color: C.textSecondary }}
+                  title={historyCollapsed ? "Show chat history" : "Hide chat history"}
+                >
+                  {historyCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+                </button>
                 <button
                   onClick={() => setSidebarOpen(true)}
                   className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 md:hidden"
@@ -1060,7 +1079,7 @@ export default function ChatPage() {
             </div>
           </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
