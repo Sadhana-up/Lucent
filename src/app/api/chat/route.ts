@@ -92,12 +92,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!backendRes.ok || !backendRes.body) {
-    console.error("[route.ts] Backend returned error:", backendRes.status);
+  if (!backendRes.ok) {
+    const detail = await backendRes.text().catch(() => "");
+    console.error("[route.ts] Backend returned error:", backendRes.status, detail);
     return new Response(
-      JSON.stringify({ error: `Backend returned ${backendRes.status}` }),
-      { status: 502, headers: { "Content-Type": "application/json" } }
+      JSON.stringify({ error: detail || `Backend returned ${backendRes.status}` }),
+      { status: backendRes.status, headers: { "Content-Type": "application/json" } }
     );
+  }
+
+  if (!backendRes.body) {
+    return new Response(JSON.stringify({ error: "Backend returned an empty response" }), {
+      status: 502,
+      headers: { "Content-Type": "application/json" },
+    });
   }
 
   console.log("[route.ts] Streaming backend response to client");

@@ -432,9 +432,16 @@ async def chat_stream(req: ChatRequest, request: Request):
     user_id = req.user_id or DEFAULT_USER_ID
     session_id = req.session_id
     if not session_id:
-        session = await runner.session_service.create_session(
-            app_name=APP_NAME, user_id=user_id, state={"title": _derive_title(req.message)}
-        )
+        try:
+            session = await runner.session_service.create_session(
+                app_name=APP_NAME, user_id=user_id, state={"title": _derive_title(req.message)}
+            )
+        except Exception as exc:
+            print(f"[chat_stream] Failed to create session: {exc}")
+            return JSONResponse(
+                status_code=500,
+                content={"error": f"Failed to create chat session: {exc}"},
+            )
         session_id = session.id
         print(f"[chat_stream] Created new session: {session_id}")
 
