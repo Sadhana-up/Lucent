@@ -360,6 +360,22 @@ export interface PaginatedWishlist {
   limit: number;
 }
 
+// ─── Chat history ─────────────────────────────────────────────────────────────
+
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  preview: string;
+  last_update_time: number;
+}
+
+export interface ChatHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  reasoning?: string;
+  timestamp?: number;
+}
+
 // ─── Audit log ────────────────────────────────────────────────────────────────
 
 export interface AuditEntry {

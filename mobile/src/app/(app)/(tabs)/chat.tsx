@@ -24,7 +24,7 @@ import { API_URL } from '../../../lib/auth-client';
 import { useCart } from '../../../lib/cart-context';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { parseMessageMarkdown, productSlugFromHref } from '../../../lib/markdown';
-import { Product } from '../../../lib/types';
+import { Product, ChatSessionSummary } from '../../../lib/types';
 
 interface ChatMessage {
   id: string;
@@ -45,6 +45,25 @@ interface PendingImage {
 
 const MAX_IMAGES = 3;
 
+const WELCOME_MESSAGE: ChatMessage = {
+  id: 'welcome',
+  sender: 'assistant',
+  text: 'Namaste! I am Lucent’s Botanical Intelligence. How may I assist your skincare ritual today? You can ask me about ingredients, pH balance, or routines tailored to Nepal’s climate.',
+  timestamp: 'Just now',
+};
+
+const formatRelativeTime = (ts: number): string => {
+  if (!ts) return '';
+  const mins = Math.floor((Date.now() - ts * 1000) / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(ts * 1000).toLocaleDateString();
+};
+
 const QUICK_PROMPTS = [
   'How do I repair a damaged skin barrier?',
   'Best morning routine for combination skin',
@@ -61,18 +80,80 @@ export default function ChatScreen() {
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [previewSlug, setPreviewSlug] = useState<string | null>(null);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      sender: 'assistant',
-      text: 'Namaste! I am Lucent’s Botanical Intelligence. How may I assist your skincare ritual today? You can ask me about ingredients, pH balance, or routines tailored to Nepal’s climate.',
-      timestamp: 'Just now',
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<PendingImage[]>([]);
+
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const refreshSessions = async () => {
+    const { data } = await api.getChatSessions();
+    if (data?.sessions) setSessions(data.sessions);
+  };
+
+  const openHistory = () => {
+    setHistoryOpen(true);
+    void refreshSessions();
+  };
+
+  const startNewChat = () => {
+    setSessionId(null);
+    setMessages([WELCOME_MESSAGE]);
+    setAttachments([]);
+    setHistoryOpen(false);
+  };
+
+  const selectSession = async (id: string) => {
+    if (loading || loadingHistory) return;
+    setHistoryOpen(false);
+    if (id === sessionId) return;
+
+    setLoadingHistory(true);
+    setMessages([]);
+    try {
+      const { data, error } = await api.getChatSession(id);
+      if (!data) {
+        setSessionId(null);
+        setMessages([WELCOME_MESSAGE]);
+        Alert.alert('Could not load chat', error || 'Please try again.');
+        return;
+      }
+      const loaded: ChatMessage[] = (data.messages ?? []).map((m, i) => ({
+        id: `history-${i}`,
+        sender: m.role === 'assistant' ? 'assistant' : 'user',
+        text: m.content ?? '',
+        reasoning: m.reasoning || undefined,
+        timestamp: m.timestamp ? new Date(m.timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+      }));
+      setSessionId(id);
+      setMessages(loaded.length ? loaded : [WELCOME_MESSAGE]);
+      setAttachments([]);
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 100);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const confirmDeleteSession = (session: ChatSessionSummary) => {
+    Alert.alert('Delete chat?', session.title, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          setSessions((prev) => prev.filter((s) => s.id !== session.id));
+          if (sessionId === session.id) startNewChat();
+          void api.deleteChatSession(session.id).then(({ error }) => {
+            if (error) void refreshSessions();
+          });
+        },
+      },
+    ]);
+  };
 
   const addAssets = (assets: ImagePicker.ImagePickerAsset[]) => {
     const picked: PendingImage[] = [];
@@ -151,7 +232,7 @@ export default function ChatScreen() {
   const sendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputText).trim();
     const images = attachments;
-    if ((!text && images.length === 0) || loading) return;
+    if ((!text && images.length === 0) || loading || loadingHistory) return;
 
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setInputText('');
@@ -200,6 +281,7 @@ export default function ChatScreen() {
       updateBot(() => ({ streaming: false }));
       setLoading(false);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+      void refreshSessions();
     }
   };
 
@@ -291,53 +373,55 @@ export default function ChatScreen() {
           <Text style={s.eyebrow}>AI DERMATOLOGICAL ADVISOR</Text>
           <Text style={s.title}>Botanical Intelligence</Text>
         </View>
-        <Pressable
-          style={s.clearBtn}
-          onPress={() => {
-            setMessages([
-              {
-                id: 'welcome',
-                sender: 'assistant',
-                text: 'Chat history cleared. How can I help with your skincare today?',
-                timestamp: 'Just now',
-              },
-            ]);
-            setSessionId(null);
-            setAttachments([]);
-          }}
-        >
-          <Feather name="refresh-cw" size={14} color={C.ink2} />
-        </Pressable>
+        <View style={s.headerActions}>
+          <Pressable
+            style={s.clearBtn}
+            accessibilityLabel="Chat history"
+            onPress={openHistory}
+          >
+            <Feather name="menu" size={16} color={C.ink2} />
+          </Pressable>
+          <Pressable style={s.clearBtn} accessibilityLabel="New chat" onPress={startNewChat}>
+            <Feather name="plus" size={16} color={C.ink2} />
+          </Pressable>
+        </View>
       </View>
 
       {/* Messages */}
-      <FlatList
-        ref={listRef}
-        data={messages}
-        keyExtractor={(item) => item.id}
-        renderItem={renderMessage}
-        contentContainerStyle={s.listContent}
-        showsVerticalScrollIndicator={false}
-        onContentSizeChange={() => {
-          if (loading) listRef.current?.scrollToEnd({ animated: false });
-        }}
-        ListFooterComponent={
-          showTyping ? (
-            <View style={s.typingIndicator}>
-              <View style={s.botAvatar}>
-                <Feather name="droplet" size={14} color={C.sage} />
+      {loadingHistory ? (
+        <View style={s.historyLoading}>
+          <ActivityIndicator color={C.sage} />
+          <Text style={s.typingText}>Loading conversation...</Text>
+        </View>
+      ) : (
+        <FlatList
+          ref={listRef}
+          data={messages}
+          keyExtractor={(item) => item.id}
+          renderItem={renderMessage}
+          contentContainerStyle={s.listContent}
+          showsVerticalScrollIndicator={false}
+          onContentSizeChange={() => {
+            if (loading) listRef.current?.scrollToEnd({ animated: false });
+          }}
+          ListFooterComponent={
+            showTyping ? (
+              <View style={s.typingIndicator}>
+                <View style={s.botAvatar}>
+                  <Feather name="droplet" size={14} color={C.sage} />
+                </View>
+                <View style={s.typingBubble}>
+                  <ActivityIndicator size="small" color={C.sage} />
+                  <Text style={s.typingText}>Analyzing formulations...</Text>
+                </View>
               </View>
-              <View style={s.typingBubble}>
-                <ActivityIndicator size="small" color={C.sage} />
-                <Text style={s.typingText}>Analyzing formulations...</Text>
-              </View>
-            </View>
-          ) : undefined
-        }
-      />
+            ) : undefined
+          }
+        />
+      )}
 
       {/* Prompt Suggestions */}
-      {messages.length <= 2 && (
+      {!loadingHistory && messages.length <= 2 && (
         <View style={s.suggestionsContainer}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.suggestionsList}>
             {QUICK_PROMPTS.map((prompt, i) => (
@@ -392,13 +476,94 @@ export default function ChatScreen() {
           maxLength={400}
         />
         <Pressable
-          style={[s.sendBtn, (!inputText.trim() && attachments.length === 0) || loading ? s.sendBtnDisabled : null]}
-          disabled={(!inputText.trim() && attachments.length === 0) || loading}
+          style={[s.sendBtn, (!inputText.trim() && attachments.length === 0) || loading || loadingHistory ? s.sendBtnDisabled : null]}
+          disabled={(!inputText.trim() && attachments.length === 0) || loading || loadingHistory}
           onPress={() => sendMessage()}
         >
           <Feather name="arrow-up" size={18} color="#FFFFFF" />
         </Pressable>
       </View>
+
+      {/* Chat history drawer */}
+      <Modal
+        visible={historyOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setHistoryOpen(false)}
+      >
+        <View style={s.historyOverlay}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setHistoryOpen(false)}
+            accessibilityLabel="Close chat history"
+          />
+          <View
+            style={[
+              s.historyPanel,
+              { paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 12) },
+            ]}
+          >
+            <View style={s.historyHead}>
+              <Text style={s.historyHeading}>Chat history</Text>
+              <Pressable
+                style={s.clearBtn}
+                onPress={() => setHistoryOpen(false)}
+                accessibilityLabel="Close chat history"
+              >
+                <Feather name="x" size={16} color={C.ink2} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              contentContainerStyle={s.historyList}
+              showsVerticalScrollIndicator={false}
+            >
+              {sessions.length === 0 ? (
+                <View style={s.historyEmpty}>
+                  <Feather name="message-square" size={18} color={C.muted} />
+                  <Text style={s.historyEmptyText}>No conversations yet</Text>
+                </View>
+              ) : (
+                sessions.map((item) => {
+                  const active = item.id === sessionId;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      style={[s.historyItem, active && s.historyItemActive]}
+                      onPress={() => void selectSession(item.id)}
+                    >
+                      <View style={s.historyItemBody}>
+                        <Text
+                          style={[s.historyItemTitle, active && s.historyItemTitleActive]}
+                          numberOfLines={1}
+                        >
+                          {item.title || 'New conversation'}
+                        </Text>
+                        {!!item.preview && (
+                          <Text style={s.historyItemPreview} numberOfLines={1}>
+                            {item.preview}
+                          </Text>
+                        )}
+                        <Text style={s.historyItemTime}>
+                          {formatRelativeTime(item.last_update_time)}
+                        </Text>
+                      </View>
+                      <Pressable
+                        style={s.historyDelete}
+                        accessibilityLabel="Delete chat"
+                        hitSlop={8}
+                        onPress={() => confirmDeleteSession(item)}
+                      >
+                        <Feather name="trash-2" size={13} color={C.muted} />
+                      </Pressable>
+                    </Pressable>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {/* Full-screen photo viewer */}
       <Modal
@@ -576,6 +741,97 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#ECE5DB',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  historyLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  historyOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(12,20,16,0.35)',
+  },
+  historyPanel: {
+    width: '84%',
+    maxWidth: 340,
+    height: '100%',
+    backgroundColor: C.cream,
+    borderTopRightRadius: 24,
+    borderBottomRightRadius: 24,
+    paddingHorizontal: 16,
+  },
+  historyHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
+  historyHeading: {
+    fontFamily: F.serifBold,
+    fontSize: 21,
+    color: C.ink,
+  },
+  historyList: {
+    gap: 6,
+    paddingBottom: 8,
+  },
+  historyEmpty: {
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 40,
+  },
+  historyEmptyText: {
+    fontFamily: F.sansRegular,
+    fontSize: 12,
+    color: C.muted,
+  },
+  historyItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    borderRadius: R.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#EFE8DE',
+  },
+  historyItemActive: {
+    backgroundColor: '#E7EFEA',
+    borderColor: '#CFE0D5',
+  },
+  historyItemBody: {
+    flex: 1,
+  },
+  historyItemTitle: {
+    fontFamily: F.sans,
+    fontSize: 13.5,
+    color: C.ink,
+  },
+  historyItemTitleActive: {
+    color: C.sage,
+  },
+  historyItemPreview: {
+    fontFamily: F.sansRegular,
+    fontSize: 11.5,
+    color: C.muted,
+    marginTop: 2,
+  },
+  historyItemTime: {
+    fontFamily: F.mono,
+    fontSize: 8.5,
+    letterSpacing: 1,
+    color: C.muted,
+    marginTop: 4,
+    textTransform: 'uppercase',
+  },
+  historyDelete: {
+    padding: 4,
+    marginLeft: 6,
   },
   listContent: {
     paddingHorizontal: 16,
