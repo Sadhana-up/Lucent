@@ -4,6 +4,8 @@ import { API_URL, authClient } from './auth-client';
 import {
   AuditEntry,
   Category,
+  ChatHistoryMessage,
+  ChatSessionSummary,
   Order,
   PaginatedOrders,
   PaginatedProducts,
@@ -547,6 +549,22 @@ export const api = {
     if (params?.entity) q.append('entity', params.entity);
     const qs = q.toString();
     return request<{ entries: AuditEntry[]; total: number }>(`/api/admin/audit${qs ? `?${qs}` : ''}`);
+  },
+
+  // ── AI Chat history ───────────────────────────────────────────────────────
+
+  async getChatSessions() {
+    return request<{ sessions: ChatSessionSummary[] }>('/api/chat/sessions');
+  },
+
+  async getChatSession(id: string) {
+    return request<{ id: string; title: string; messages: ChatHistoryMessage[] }>(
+      `/api/chat/sessions/${encodeURIComponent(id)}`
+    );
+  },
+
+  async deleteChatSession(id: string) {
+    return request<{ ok: boolean }>(`/api/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   // ── AI Chat (SSE) ─────────────────────────────────────────────────────────
