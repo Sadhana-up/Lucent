@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { parseStockQuantity } from "@/lib/utils";
+import { trackActivity } from "@/lib/activity";
 
 type Params = { params: Promise<{ slug: string }> };
 
@@ -56,6 +57,10 @@ export async function GET(request: NextRequest, { params }: Params) {
           return NextResponse.json({ error: "Product not found" }, { status: 404 });
         }
       }
+    }
+
+    if (session?.user && !isSeller && product.status === "ACTIVE") {
+      trackActivity({ userId: session.user.id, type: "VIEW", productId: product.id });
     }
 
     const totalRating = product.reviews.reduce((acc, r) => acc + r.rating, 0);

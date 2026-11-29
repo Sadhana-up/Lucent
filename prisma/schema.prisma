@@ -42,6 +42,7 @@ model User {
   recentlyViewed RecentlyViewed[]
   routines      Routine[]
   routineCompletions RoutineCompletion[]
+  activityEvents ActivityEvent[]
 
   @@index([email])
   @@index([role])
@@ -185,6 +186,7 @@ model Product {
   recentlyViewed RecentlyViewed[]
   cartItems  CartItem[]
   routineSteps RoutineStep[]
+  activityEvents ActivityEvent[]
 
   @@index([slug])
   @@index([sellerId])
@@ -473,4 +475,29 @@ model RoutineCompletion {
 
   @@unique([stepId, day])
   @@index([userId, day])
+}
+
+// ── Activity tracking (recommendation system) ───────────────────────────────
+
+model ActivityEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  /// VIEW | SEARCH | ADD_TO_CART | WISHLIST | PURCHASE | REVIEW
+  type      String
+  productId String?
+  /// search query text (for SEARCH events)
+  query     String?
+  /// free-form context: category slug, source, referrer, dwell time, etc.
+  metadata  Json?
+  /// implicit-signal weight used by the recommendation scorer
+  weight    Float    @default(1)
+  createdAt DateTime @default(now())
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([productId, createdAt])
+  @@index([type, createdAt])
+  @@map("activityEvent")
 }
