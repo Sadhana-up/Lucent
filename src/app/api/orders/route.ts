@@ -10,6 +10,7 @@ import {
   toPaisa,
 } from "@/lib/khalti";
 import { RESERVATION_TTL_MS } from "@/lib/inventory";
+import { trackActivity } from "@/lib/activity";
 
 const MAX_QUANTITY = 20;
 
@@ -187,6 +188,15 @@ export async function POST(request: NextRequest) {
     });
 
     const { order, isCod, totalAmount } = orderResult;
+
+    for (const item of validatedItems) {
+      trackActivity({
+        userId: session.user.id,
+        type: "PURCHASE",
+        productId: item.productId,
+        metadata: { orderId: order.id, quantity: item.quantity },
+      });
+    }
 
     if (isCod) {
       return NextResponse.json(
