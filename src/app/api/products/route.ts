@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { parseStockQuantity } from "@/lib/utils";
 import { lazySweepExpiredReservations } from "@/lib/inventory";
+import { trackActivity } from "@/lib/activity";
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,6 +12,19 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const search = searchParams.get("search") || "";
+
+    if (search) {
+      const session = await auth.api.getSession({ headers: request.headers });
+      if (session?.user) {
+        const category = searchParams.get("category");
+        trackActivity({
+          userId: session.user.id,
+          type: "SEARCH",
+          query: search,
+          metadata: category ? { category } : undefined,
+        });
+      }
+    }
     const categorySlug = searchParams.get("category") || "";
     const skinType = searchParams.get("skinType") || "";
     const minPrice = searchParams.get("minPrice");

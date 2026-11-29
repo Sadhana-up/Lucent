@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { trackActivity } from "@/lib/activity";
 
 // Server-side cart endpoints
 
@@ -109,6 +110,8 @@ export async function POST(request: NextRequest) {
         data: { cartId: cart.id, productId, quantity: qty },
       });
     }
+
+    trackActivity({ userId: session.user.id, type: "ADD_TO_CART", productId, metadata: { quantity: qty } });
 
     return NextResponse.json({ success: true });
   } catch (error) {

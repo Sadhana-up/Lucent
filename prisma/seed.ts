@@ -97,7 +97,8 @@ async function main() {
     },
   });
 
-  const adminHash = await hashPassword("password123");
+  const adminEmail = "admin@lucent.dev";
+  const adminHash = await hashPassword(adminEmail);
   await prisma.account.upsert({
     where: {
       providerId_accountId: { providerId: "credential", accountId: adminUser.id },
@@ -110,7 +111,7 @@ async function main() {
       password: adminHash,
     },
   });
-  console.log("  ✓ Admin user: admin@lucent.dev (password: password123)\n");
+  console.log(`  ✓ Admin user: ${adminEmail} (password: ${adminEmail})\n`);
 
   // 5. Seed Products
   await seedProducts(prisma, users, productImages);
@@ -120,7 +121,7 @@ async function main() {
 
   console.log("🎉 Seed completed successfully!");
   console.log("──────────────────────────────────────────────────────────────────");
-  console.log("🔑 All seeded accounts have password: password123");
+  console.log("🔑 All seeded accounts have password: password123 (admin: " + adminEmail + ")");
   console.log("──────────────────────────────────────────────────────────────────");
   console.log("👑 Admin Account:");
   console.log("   Email: admin@lucent.dev");

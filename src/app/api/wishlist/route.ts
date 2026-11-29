@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
+import { trackActivity } from "@/lib/activity";
 
 export async function GET(request: NextRequest) {
   try {
@@ -82,6 +83,8 @@ export async function POST(request: NextRequest) {
     await prisma.wishlist.create({
       data: { userId: session.user.id, productId },
     });
+
+    trackActivity({ userId: session.user.id, type: "WISHLIST", productId });
 
     return NextResponse.json({ wishlisted: true });
   } catch (error) {
