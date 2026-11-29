@@ -55,9 +55,11 @@ export async function GET(
   }
 
   if (!backendRes.ok) {
+    const detail = await backendRes.text().catch(() => "");
+    console.error("[session route] Backend returned error:", backendRes.status, detail);
     return new Response(
-      JSON.stringify({ error: `Backend returned ${backendRes.status}` }),
-      { status: 502, headers: { "Content-Type": "application/json" } }
+      JSON.stringify({ error: detail || `Backend returned ${backendRes.status}` }),
+      { status: backendRes.status, headers: { "Content-Type": "application/json" } }
     );
   }
 
@@ -100,9 +102,11 @@ export async function DELETE(
   }
 
   if (!backendRes.ok) {
+    const detail = await backendRes.text().catch(() => "");
+    console.error("[session route] Backend returned error:", backendRes.status, detail);
     return new Response(
-      JSON.stringify({ error: `Backend returned ${backendRes.status}` }),
-      { status: 502, headers: { "Content-Type": "application/json" } }
+      JSON.stringify({ error: detail || `Backend returned ${backendRes.status}` }),
+      { status: backendRes.status, headers: { "Content-Type": "application/json" } }
     );
   }
 

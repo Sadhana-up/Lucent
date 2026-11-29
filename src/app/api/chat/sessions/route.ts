@@ -43,9 +43,11 @@ export async function GET(req: NextRequest) {
   }
 
   if (!backendRes.ok) {
+    const detail = await backendRes.text().catch(() => "");
+    console.error("[sessions route] Backend returned error:", backendRes.status, detail);
     return new Response(
-      JSON.stringify({ error: `Backend returned ${backendRes.status}` }),
-      { status: 502, headers: { "Content-Type": "application/json" } }
+      JSON.stringify({ error: detail || `Backend returned ${backendRes.status}` }),
+      { status: backendRes.status, headers: { "Content-Type": "application/json" } }
     );
   }
 
