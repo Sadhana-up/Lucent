@@ -27,16 +27,21 @@ export interface RateLimitResult {
   retryAfterMs: number;
 }
 
-export function rateLimit(key: string): RateLimitResult {
+export function rateLimit(
+  key: string,
+  options?: { windowMs?: number; max?: number },
+): RateLimitResult {
+  const windowMs = options?.windowMs ?? WINDOW_MS;
+  const max = options?.max ?? MAX_REQUESTS;
   const now = Date.now();
   const entry = store.get(key) ?? { timestamps: [] };
 
   // Drop timestamps outside the window
-  entry.timestamps = entry.timestamps.filter((t) => now - t < WINDOW_MS);
+  entry.timestamps = entry.timestamps.filter((t) => now - t < windowMs);
 
-  if (entry.timestamps.length >= MAX_REQUESTS) {
+  if (entry.timestamps.length >= max) {
     const oldest = entry.timestamps[0];
-    const retryAfterMs = WINDOW_MS - (now - oldest);
+    const retryAfterMs = windowMs - (now - oldest);
     store.set(key, entry);
     return { allowed: false, remaining: 0, retryAfterMs };
   }
@@ -45,7 +50,7 @@ export function rateLimit(key: string): RateLimitResult {
   store.set(key, entry);
   return {
     allowed: true,
-    remaining: MAX_REQUESTS - entry.timestamps.length,
+    remaining: max - entry.timestamps.length,
     retryAfterMs: 0,
   };
 }

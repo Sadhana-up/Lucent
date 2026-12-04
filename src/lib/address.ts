@@ -1,4 +1,5 @@
 import { validateNepaliPhone } from "@/lib/utils";
+import { isWithinNepal } from "@/lib/geo";
 
 export interface AddressInput {
   label?: string;
@@ -8,6 +9,8 @@ export interface AddressInput {
   city?: string;
   state?: string;
   postalCode?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   isDefault?: boolean;
 }
 
@@ -19,6 +22,8 @@ export interface AddressData {
   city: string;
   state: string | null;
   postalCode: string | null;
+  latitude: number | null;
+  longitude: number | null;
   isDefault: boolean;
 }
 
@@ -70,6 +75,24 @@ export function validateAddressInput(
 
   if (!partial || input.postalCode !== undefined) {
     data.postalCode = text(input.postalCode, 20) || null;
+  }
+
+  if (!partial || input.latitude !== undefined || input.longitude !== undefined) {
+    if (input.latitude === null || input.longitude === null) {
+      data.latitude = null;
+      data.longitude = null;
+    } else if (input.latitude !== undefined || input.longitude !== undefined) {
+      const latitude = Number(input.latitude);
+      const longitude = Number(input.longitude);
+      if (!isWithinNepal(latitude, longitude)) {
+        return {
+          data,
+          error: "Please choose an address location inside Nepal.",
+        };
+      }
+      data.latitude = latitude;
+      data.longitude = longitude;
+    }
   }
 
   if (!partial || input.isDefault !== undefined) {
