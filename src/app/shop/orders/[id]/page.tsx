@@ -43,6 +43,8 @@ export default async function OrderDetailPage({ params }: Props) {
     refundStatus: order.refundStatus,
     totalAmount: Number(order.totalAmount),
     shippingAddress: order.shippingAddress,
+    latitude: order.latitude,
+    longitude: order.longitude,
     contactPhone: order.contactPhone,
     notes: order.notes,
     trackingNumber: order.trackingNumber,

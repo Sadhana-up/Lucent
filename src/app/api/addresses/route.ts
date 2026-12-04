@@ -59,6 +59,8 @@ export async function POST(request: NextRequest) {
           city: data.city!,
           state: data.state ?? null,
           postalCode: data.postalCode ?? null,
+          latitude: data.latitude ?? null,
+          longitude: data.longitude ?? null,
           isDefault: makeDefault,
         },
       });

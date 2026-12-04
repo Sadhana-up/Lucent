@@ -105,6 +105,8 @@ export type SellerOrder = {
   totalAmount: number;
   sellerSubtotal: number;
   shippingAddress: string;
+  latitude: number | null;
+  longitude: number | null;
   contactPhone: string;
   notes: string | null;
   trackingNumber: string | null;

@@ -456,6 +456,17 @@ export default function SellerOrdersPage() {
                           >
                             {order.shippingAddress}
                           </p>
+                          {order.latitude !== null && order.longitude !== null && (
+                            <a
+                              href={`https://www.openstreetmap.org/?mlat=${order.latitude}&mlon=${order.longitude}#map=17/${order.latitude}/${order.longitude}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-semibold mt-1 hover:opacity-70"
+                              style={{ color: C.primary }}
+                            >
+                              <MapPin size={12} /> Open pinned location
+                            </a>
+                          )}
                         </div>
                       </div>
                     </div>

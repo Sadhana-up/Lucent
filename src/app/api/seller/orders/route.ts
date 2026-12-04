@@ -93,6 +93,8 @@ export async function GET(request: NextRequest) {
         0,
       ),
       shippingAddress: order.shippingAddress,
+      latitude: order.latitude,
+      longitude: order.longitude,
       contactPhone: order.contactPhone,
       notes: order.notes,
       trackingNumber: order.trackingNumber,

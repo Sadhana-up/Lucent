@@ -30,6 +30,14 @@ model User {
   skinConcerns  String?   // comma-separated legacy; prefer SkinProfile
   onboardingCompleted Boolean? @default(false)
 
+  /// saved default delivery location (OpenStreetMap coordinates)
+  latitude          Float?
+  longitude         Float?
+  deliveryAddress   String? @db.Text
+  deliveryCity      String?
+  deliveryState     String?
+  deliveryPostalCode String?
+
   sessions      Session[]
   accounts      Account[]
   sellerProfile SellerProfile?
@@ -278,6 +286,9 @@ model Address {
   province    String?
   country     String   @default("NP")
   postalCode  String?
+  /// OpenStreetMap coordinates for this saved address
+  latitude    Float?
+  longitude   Float?
   isDefault   Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -302,6 +313,9 @@ model Order {
   totalAmount     Decimal   @db.Decimal(12, 2)
   currency        String    @default("NPR")
   shippingAddress String    @db.Text
+  /// delivery coordinates captured from the OpenStreetMap picker
+  latitude        Float?
+  longitude       Float?
   contactPhone    String
   notes           String?   @db.Text
   /// khalti | cod
