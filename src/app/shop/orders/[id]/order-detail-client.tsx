@@ -46,6 +46,8 @@ export interface OrderDetail {
   refundStatus: string;
   totalAmount: number;
   shippingAddress: string;
+  latitude: number | null;
+  longitude: number | null;
   contactPhone: string;
   notes: string | null;
   trackingNumber: string | null;
@@ -334,6 +336,17 @@ export function OrderDetailClient({ order }: { order: OrderDetail }) {
             <p className="text-sm mt-2" style={{ color: C.textSecondary }}>
               Phone: {order.contactPhone}
             </p>
+            {order.latitude !== null && order.longitude !== null && (
+              <a
+                href={`https://www.openstreetmap.org/?mlat=${order.latitude}&mlon=${order.longitude}#map=17/${order.latitude}/${order.longitude}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold mt-2 hover:opacity-70"
+                style={{ color: C.primary }}
+              >
+                <MapPin size={13} /> View pinned location on OpenStreetMap
+              </a>
+            )}
             {order.notes && (
               <p className="text-xs mt-2" style={{ color: C.textMuted }}>
                 Note: {order.notes}

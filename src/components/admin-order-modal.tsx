@@ -377,6 +377,16 @@ export function AdminOrderModal({ order, onClose, onOrderUpdated }: AdminOrderMo
                     {order.shippingAddress || "No shipping address specified"}
                   </span>
                 </div>
+                {order.latitude != null && order.longitude != null && (
+                  <a
+                    href={`https://www.openstreetmap.org/?mlat=${order.latitude}&mlon=${order.longitude}#map=17/${order.latitude}/${order.longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2D5A3D] hover:underline"
+                  >
+                    <MapPin size={12} /> Open pinned location
+                  </a>
+                )}
                 {order.notes && (
                   <div className="mt-2 p-2.5 rounded-xl bg-[#FAF6F0] text-[11px] text-[#5A5F6B]">
                     <span className="font-bold text-[#1A1D21]">Buyer Note:</span> {order.notes}

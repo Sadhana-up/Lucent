@@ -5,12 +5,12 @@ import { validateNepaliPhone } from "@/lib/utils";
 import {
   initiateKhaltiPayment,
   isKhaltiConfigured,
-  KhaltiError,
   toKhaltiPhone,
   toPaisa,
 } from "@/lib/khalti";
 import { RESERVATION_TTL_MS } from "@/lib/inventory";
 import { trackActivity } from "@/lib/activity";
+import { isWithinNepal } from "@/lib/geo";
 
 const MAX_QUANTITY = 20;
 
@@ -26,7 +26,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
 
-    const { items, shippingAddress, contactPhone, notes, paymentMethod = "khalti" } = body;
+    const {
+      items,
+      shippingAddress,
+      contactPhone,
+      notes,
+      paymentMethod = "khalti",
+      latitude,
+      longitude,
+    } = body;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: "Cart is empty" }, { status: 400 });
@@ -37,6 +45,29 @@ export async function POST(request: NextRequest) {
         { error: "Shipping address and contact phone are required" },
         { status: 400 }
       );
+    }
+
+    const hasLatitude = latitude !== undefined && latitude !== null && latitude !== "";
+    const hasLongitude = longitude !== undefined && longitude !== null && longitude !== "";
+    if (hasLatitude !== hasLongitude) {
+      return NextResponse.json(
+        { error: "Both latitude and longitude are required together" },
+        { status: 400 }
+      );
+    }
+
+    let deliveryLatitude: number | null = null;
+    let deliveryLongitude: number | null = null;
+
+    if (hasLatitude && hasLongitude) {
+      deliveryLatitude = Number(latitude);
+      deliveryLongitude = Number(longitude);
+      if (!isWithinNepal(deliveryLatitude, deliveryLongitude)) {
+        return NextResponse.json(
+          { error: "Delivery location must be inside Nepal" },
+          { status: 400 }
+        );
+      }
     }
 
     if (!validateNepaliPhone(contactPhone)) {
@@ -155,6 +186,8 @@ export async function POST(request: NextRequest) {
           subtotal,
           totalAmount,
           shippingAddress,
+          latitude: deliveryLatitude,
+          longitude: deliveryLongitude,
           contactPhone,
           notes,
           reservationExpiresAt,
@@ -183,6 +216,18 @@ export async function POST(request: NextRequest) {
           note: "Order placed",
         },
       });
+
+      // Remember the buyer's latest delivery point for faster future checkout.
+      if (deliveryLatitude !== null && deliveryLongitude !== null) {
+        await tx.user.update({
+          where: { id: session.user.id },
+          data: {
+            latitude: deliveryLatitude,
+            longitude: deliveryLongitude,
+            deliveryAddress: shippingAddress,
+          },
+        });
+      }
 
       return { order, isCod, totalAmount };
     });
