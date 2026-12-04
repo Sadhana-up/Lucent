@@ -9,6 +9,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
 import { formatCurrency, getPhoneValidationError } from "@/lib/utils";
 import { StoreNavbar } from "@/components/store-navbar";
+import { DeliveryMapPicker } from "@/components/delivery-map-picker";
+import type { DeliveryLocation } from "@/lib/geo";
 
 const C = {
   primary: "#2D5A3D",
@@ -44,6 +46,8 @@ type Address = {
   city: string;
   state: string | null;
   postalCode: string | null;
+  latitude: number | null;
+  longitude: number | null;
   isDefault: boolean;
 };
 
@@ -55,6 +59,7 @@ export default function CheckoutPage() {
   const [cartLoading, setCartLoading] = useState(true);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"khalti" | "cod">("cod");
@@ -92,45 +97,112 @@ export default function CheckoutPage() {
   }, [router]);
 
   useEffect(() => {
-    if (!isPending) {
-      if (!session?.user) {
-        router.push("/sign-in?callbackUrl=/shop/checkout");
-      } else {
-        loadCart();
-        // Load saved addresses
-        fetch("/api/addresses")
-          .then((r) => r.json())
-          .then((data) => {
-            if (Array.isArray(data)) {
-              setAddresses(data);
-              const def = data.find((a: Address) => a.isDefault) ?? data[0];
-              if (def) {
-                setSelectedAddressId(def.id);
-                setForm({
-                  shippingAddress: def.address,
-                  shippingCity: def.city,
-                  shippingState: def.state ?? "",
-                  shippingZip: def.postalCode ?? "",
-                  contactPhone: def.phone,
-                  notes: "",
-                });
-              }
-            }
-          })
-          .catch(() => {});
-        // Pre-fill phone from profile
-        fetch("/api/profile")
-          .then((r) => r.json())
-          .then((data) => {
-            if (data?.phone && !form.contactPhone) {
-              setForm((prev) => ({ ...prev, contactPhone: data.phone }));
-            }
-          })
-          .catch(() => {});
-      }
+    if (isPending) return;
+    if (!session?.user) {
+      router.push("/sign-in?callbackUrl=/shop/checkout");
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    // Fetching the cart is an external-system sync, not derived state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadCart();
+
+    let cancelled = false;
+
+    const loadSavedCheckoutData = async () => {
+      let usedAddress = false;
+
+      try {
+        const response = await fetch("/api/addresses");
+        const data = await response.json();
+        if (!cancelled && Array.isArray(data)) {
+          setAddresses(data);
+          const def: Address | undefined =
+            data.find((a: Address) => a.isDefault) ?? data[0];
+          if (def) {
+            usedAddress = true;
+            setSelectedAddressId(def.id);
+            setForm({
+              shippingAddress: def.address,
+              shippingCity: def.city,
+              shippingState: def.state ?? "",
+              shippingZip: def.postalCode ?? "",
+              contactPhone: def.phone,
+              notes: "",
+            });
+
+            if (def.latitude != null && def.longitude != null) {
+              setDeliveryLocation({
+                latitude: def.latitude,
+                longitude: def.longitude,
+                address: def.address,
+                city: def.city,
+                state: def.state ?? "",
+                postalCode: def.postalCode ?? "",
+                displayName: [def.address, def.city, def.state]
+                  .filter(Boolean)
+                  .join(", "),
+              });
+            }
+          }
+        }
+      } catch {
+        // Ignore — the buyer can still pick a location manually.
+      }
+
+      try {
+        const response = await fetch("/api/delivery-location");
+        const data = await response.json();
+        if (!cancelled && data?.location) {
+          const saved = data.location as DeliveryLocation;
+          setDeliveryLocation((prev) => prev ?? saved);
+          if (!usedAddress) {
+            setForm((prev) => ({
+              ...prev,
+              shippingAddress: prev.shippingAddress || saved.address,
+              shippingCity: prev.shippingCity || saved.city,
+              shippingState: prev.shippingState || saved.state,
+              shippingZip: prev.shippingZip || saved.postalCode,
+            }));
+          }
+        }
+      } catch {
+        // Ignore — a saved location is optional.
+      }
+
+      try {
+        const response = await fetch("/api/profile");
+        const data = await response.json();
+        if (!cancelled && data?.phone) {
+          setForm((prev) =>
+            prev.contactPhone ? prev : { ...prev, contactPhone: data.phone },
+          );
+        }
+      } catch {
+        // Ignore — phone can still be entered manually.
+      }
+    };
+
+    void loadSavedCheckoutData();
+
+    return () => {
+      cancelled = true;
+    };
   }, [isPending, session, loadCart, router]);
+
+  useEffect(() => {
+    if (!deliveryLocation) return;
+
+    const timeout = setTimeout(() => {
+      fetch("/api/delivery-location", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(deliveryLocation),
+      }).catch(() => {});
+    }, 900);
+
+    return () => clearTimeout(timeout);
+  }, [deliveryLocation]);
 
   const handleAddressSelect = (addr: Address) => {
     setSelectedAddressId(addr.id);
@@ -142,6 +214,35 @@ export default function CheckoutPage() {
       contactPhone: addr.phone,
       notes: form.notes,
     });
+
+    setDeliveryLocation(
+      addr.latitude != null && addr.longitude != null
+        ? {
+            latitude: addr.latitude,
+            longitude: addr.longitude,
+            address: addr.address,
+            city: addr.city,
+            state: addr.state ?? "",
+            postalCode: addr.postalCode ?? "",
+            displayName: [addr.address, addr.city, addr.state]
+              .filter(Boolean)
+              .join(", "),
+          }
+        : null,
+    );
+  };
+
+  const handleDeliveryLocationChange = (location: DeliveryLocation) => {
+    setDeliveryLocation(location);
+    setSelectedAddressId(null);
+    setForm((prev) => ({
+      ...prev,
+      shippingAddress:
+        location.address || location.city || prev.shippingAddress,
+      shippingCity: location.city || prev.shippingCity,
+      shippingState: location.state || prev.shippingState,
+      shippingZip: location.postalCode || prev.shippingZip,
+    }));
   };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
@@ -163,6 +264,15 @@ export default function CheckoutPage() {
       return;
     }
 
+    if (
+      !deliveryLocation ||
+      deliveryLocation.latitude === null ||
+      deliveryLocation.longitude === null
+    ) {
+      setError("Please pin your delivery location on the map.");
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -181,6 +291,8 @@ export default function CheckoutPage() {
           contactPhone: form.contactPhone,
           notes: form.notes,
           paymentMethod,
+          latitude: deliveryLocation.latitude,
+          longitude: deliveryLocation.longitude,
         }),
       });
 
@@ -277,6 +389,32 @@ export default function CheckoutPage() {
                   </CardContent>
                 </Card>
               )}
+
+              {/* Delivery location picker (OpenStreetMap) */}
+              <Card className="glass-card rounded-2xl animate-fade-in-up opacity-0 stagger-2">
+                <CardContent className="p-6 space-y-4">
+                  <h2 className="text-lg font-semibold pb-3 flex items-center gap-2" style={{ color: C.text, borderBottom: `1px solid ${C.borderLight}` }}>
+                    <MapPin className="w-5 h-5" style={{ color: C.primary }} />
+                    Delivery Location *
+                  </h2>
+                  <p className="text-xs -mt-1" style={{ color: C.textSecondary }}>
+                    Search for your delivery point in Nepal, then tap the map or drag the pin to mark the exact spot.
+                    Kathmandu, Pokhara and other major cities are supported.
+                  </p>
+
+                  <DeliveryMapPicker
+                    value={deliveryLocation}
+                    onChange={handleDeliveryLocationChange}
+                    disabled={loading}
+                  />
+
+                  {!deliveryLocation && (
+                    <p className="text-xs" style={{ color: C.textMuted }}>
+                      A pinned delivery location is required before placing your order.
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
 
               {/* Shipping Form */}
               <Card className="glass-card rounded-2xl animate-fade-in-up opacity-0 stagger-2">
