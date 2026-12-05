@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,6 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
+import { mapLink } from '../../../lib/geo';
 import { SellerOrder } from '../../../lib/types';
 
 const STATUS_LABELS: Record<string, string> = {
@@ -325,6 +327,18 @@ export default function SellerOrdersScreen() {
                         <View style={s.infoBlock}>
                           <Text style={s.infoLabel}>SHIP TO</Text>
                           <Text style={s.infoSub}>{order.shippingAddress}</Text>
+                          {order.latitude != null && order.longitude != null && (
+                            <Pressable
+                              onPress={() =>
+                                Linking.openURL(mapLink(order.latitude!, order.longitude!)).catch(() => {})
+                              }
+                              hitSlop={8}
+                            >
+                              <Text style={[s.infoSub, { color: C.sage, fontWeight: '700', marginTop: 4 }]}>
+                                Open in Google Maps
+                              </Text>
+                            </Pressable>
+                          )}
                         </View>
                       </View>
 
