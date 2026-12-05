@@ -113,6 +113,8 @@ export interface Order {
   discountAmount?: number;
   currency?: string;
   shippingAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   contactPhone: string;
   notes?: string | null;
   paymentProvider?: string | null;
@@ -160,6 +162,8 @@ export interface SellerOrder {
   totalAmount: number;
   sellerSubtotal: number;
   shippingAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   contactPhone: string;
   notes?: string | null;
   trackingNumber?: string | null;

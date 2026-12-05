@@ -1,6 +1,7 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import * as SecureStore from 'expo-secure-store';
 import { API_URL, authClient } from './auth-client';
+import type { DeliveryLocation, GeocodeResult } from './geo';
 import {
   AuditEntry,
   Category,
@@ -334,11 +335,39 @@ export const api = {
     contactPhone: string;
     notes?: string;
     paymentMethod?: 'cod' | 'khalti';
+    latitude?: number;
+    longitude?: number;
   }) {
     return request<{ order: Order; paymentUrl?: string; paymentMethod?: string; message?: string }>(
       '/api/orders',
       { method: 'POST', body: JSON.stringify(data) }
     );
+  },
+
+  /** Search Nepal addresses via the server-side Nominatim proxy */
+  async geocode(query: string) {
+    return request<{ results: GeocodeResult[] }>(
+      `/api/geocode?q=${encodeURIComponent(query)}`
+    );
+  },
+
+  /** Resolve coordinates back to an address */
+  async reverseGeocode(latitude: number, longitude: number) {
+    return request<{ result: GeocodeResult }>(
+      `/api/geocode?lat=${latitude}&lon=${longitude}`
+    );
+  },
+
+  /** Last delivery location the buyer pinned, reused at checkout */
+  async getDeliveryLocation() {
+    return request<{ location: DeliveryLocation | null }>('/api/delivery-location');
+  },
+
+  async saveDeliveryLocation(location: DeliveryLocation) {
+    return request<{ location: DeliveryLocation }>('/api/delivery-location', {
+      method: 'POST',
+      body: JSON.stringify(location),
+    });
   },
 
   /** Cancel a PENDING order */
