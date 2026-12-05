@@ -47,6 +47,12 @@
         }
       ],
       "./plugins/withLowMemoryGradle.js",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Lucent uses your location to pin your delivery address on the map."
+        }
+      ],
       "expo-secure-store",
       "expo-web-browser",
       [

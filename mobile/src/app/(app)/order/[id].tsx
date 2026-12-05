@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -17,6 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
+import { mapLink } from '../../../lib/geo';
 import { Order, OrderItem } from '../../../lib/types';
 
 const STATUS_STEPS = ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED'];
@@ -280,6 +282,18 @@ export default function OrderDetailScreen() {
             <Feather name="map-pin" size={16} color={C.sage} style={{ marginTop: 2 }} />
             <Text style={s.addressText}>{order.shippingAddress}</Text>
           </View>
+
+          {order.latitude != null && order.longitude != null && (
+            <Pressable
+              style={[s.addressRow, { marginTop: 10 }]}
+              onPress={() => Linking.openURL(mapLink(order.latitude!, order.longitude!)).catch(() => {})}
+            >
+              <Feather name="map" size={16} color={C.sage} />
+              <Text style={[s.addressText, { color: C.sage, fontWeight: '600' }]}>
+                Open delivery pin in Google Maps
+              </Text>
+            </Pressable>
+          )}
 
           <View style={[s.addressRow, { marginTop: 10 }]}>
             <Feather name="phone" size={16} color={C.sage} />

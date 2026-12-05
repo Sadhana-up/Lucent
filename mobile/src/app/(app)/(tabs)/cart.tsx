@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -15,9 +15,17 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
+import * as Location from 'expo-location';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { DeliveryMap } from '../../../components/lucent/delivery-map';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
+import {
+  DeliveryLocation,
+  GeocodeResult,
+  geocodeToDeliveryLocation,
+  isWithinNepal,
+} from '../../../lib/geo';
 import { useCart } from '../../../lib/cart-context';
 import { CartItem } from '../../../lib/cart-context';
 
@@ -35,12 +43,154 @@ export default function CartScreen() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
+  // Delivery map
+  const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<GeocodeResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchMessage, setSearchMessage] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const reverseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const grandTotal = subtotal;
+
+  // The pin is the source of truth: mirror its address like the web checkout.
+  const applyAddress = (text: string) => {
+    if (!text) return;
+    setAddress(text);
+  };
+
+  const pinAt = (latitude: number, longitude: number) => {
+    if (!isWithinNepal(latitude, longitude)) {
+      setErrorMessage('Please choose a delivery location inside Nepal.');
+      return;
+    }
+    setErrorMessage('');
+    setDeliveryLocation((prev) => ({
+      latitude,
+      longitude,
+      address: prev?.address ?? '',
+      city: prev?.city ?? '',
+      state: prev?.state ?? '',
+      postalCode: prev?.postalCode ?? '',
+      displayName: prev?.displayName ?? '',
+    }));
+
+    // Resolve the address for the exact spot that was pinned.
+    if (reverseTimer.current) clearTimeout(reverseTimer.current);
+    reverseTimer.current = setTimeout(async () => {
+      const { data } = await api.reverseGeocode(latitude, longitude);
+      if (!data?.result) return;
+      const location = geocodeToDeliveryLocation(data.result);
+      // Keep the exact spot the buyer pinned, not Nominatim's snapped point.
+      setDeliveryLocation({ ...location, latitude, longitude });
+      // Save the full place name so the courier sees the whole address, not just the street.
+      applyAddress(location.displayName || location.address);
+    }, 600);
+  };
+
+  const locateMe = async (silent = false) => {
+    if (locating) return;
+    setLocating(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        if (!silent) {
+          setErrorMessage('Location permission denied. Allow it in device settings, or search for your area.');
+        }
+        return;
+      }
+
+      if (!(await Location.hasServicesEnabledAsync())) {
+        if (!silent) setErrorMessage('Location services are off. Turn them on, or search for your area.');
+        return;
+      }
+
+      const last = await Location.getLastKnownPositionAsync({ maxAge: 60_000 });
+      const position =
+        last ??
+        (await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('location timeout')), 15_000)
+          ),
+        ]));
+      const { latitude, longitude } = position.coords;
+
+      if (!isWithinNepal(latitude, longitude)) {
+        if (!silent) setErrorMessage('You are outside Nepal. Search for your delivery area instead.');
+        return;
+      }
+
+      setErrorMessage('');
+      pinAt(latitude, longitude);
+    } catch {
+      if (!silent) setErrorMessage('Could not get your location. Search for your area instead.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  // Reuse the last pinned location when checkout opens; otherwise locate the buyer.
+  useEffect(() => {
+    if (!checkoutOpen) return;
+    let cancelled = false;
+    void api.getDeliveryLocation().then(({ data }) => {
+      if (cancelled) return;
+      if (data?.location) {
+        const saved = data.location;
+        setDeliveryLocation((prev) => prev ?? saved);
+        setAddress((prev) => (prev.trim() ? prev : saved.displayName || saved.address));
+      } else if (!deliveryLocation) {
+        void locateMe(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkoutOpen]);
+
+  const handleSearch = async () => {
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      setSearchMessage('Type at least 2 characters to search.');
+      return;
+    }
+    setSearching(true);
+    setSearchMessage('');
+    const { data, error } = await api.geocode(query);
+    setSearching(false);
+    if (error) {
+      setSearchResults([]);
+      setSearchMessage(error);
+      return;
+    }
+    const results = data?.results ?? [];
+    setSearchResults(results);
+    if (results.length === 0) {
+      setSearchMessage('No places found in Nepal. Try a landmark, street, or city.');
+    }
+  };
+
+  const handleSelectResult = (result: GeocodeResult) => {
+    const location = geocodeToDeliveryLocation(result);
+    setDeliveryLocation(location);
+    setSearchResults([]);
+    setSearchMessage('');
+    setSearchQuery(result.displayName);
+    applyAddress(location.displayName || location.address);
+  };
 
   const handlePlaceOrder = async () => {
     setErrorMessage('');
     if (!address.trim()) {
       setErrorMessage('Please enter your delivery address in Nepal.');
+      return;
+    }
+    if (!deliveryLocation) {
+      setErrorMessage('Please pin your delivery location on the map.');
       return;
     }
 
@@ -61,8 +211,11 @@ export default function CartScreen() {
         contactPhone: finalPhone,
         notes: notes.trim() || undefined,
         paymentMethod,
+        latitude: deliveryLocation.latitude,
+        longitude: deliveryLocation.longitude,
       };
 
+      void api.saveDeliveryLocation(deliveryLocation);
       const res = await api.createOrder(payload);
 
       if (res.error) {
@@ -247,7 +400,102 @@ export default function CartScreen() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 440 }}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              style={{ maxHeight: 440 }}
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+            >
+              {/* Delivery Map */}
+              <Text style={s.inputLabel}>PIN DELIVERY LOCATION</Text>
+              <View style={s.searchRow}>
+                <TextInput
+                  style={s.searchInput}
+                  placeholder="Search a place in Nepal..."
+                  placeholderTextColor="#9EA3AF"
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  returnKeyType="search"
+                  onSubmitEditing={handleSearch}
+                />
+                <Pressable style={s.searchBtn} onPress={handleSearch} disabled={searching}>
+                  {searching ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Feather name="search" size={16} color="#FFFFFF" />
+                  )}
+                </Pressable>
+              </View>
+
+              {searchMessage ? (
+                <Text style={s.searchHint}>{searchMessage}</Text>
+              ) : null}
+
+              {searchResults.length > 0 && (
+                <View style={s.resultsBox}>
+                  {searchResults.slice(0, 4).map((result) => (
+                    <Pressable
+                      key={result.id}
+                      style={s.resultItem}
+                      onPress={() => handleSelectResult(result)}
+                    >
+                      <Feather name="map-pin" size={13} color={C.sage} />
+                      <Text style={s.resultText} numberOfLines={2}>
+                        {result.displayName}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+
+              <DeliveryMap
+                latitude={deliveryLocation?.latitude ?? null}
+                longitude={deliveryLocation?.longitude ?? null}
+                onPick={pinAt}
+              />
+
+              <View style={s.mapActions}>
+                <Pressable
+                  style={s.mapActionBtn}
+                  onPress={() => void locateMe()}
+                  disabled={locating}
+                >
+                  {locating ? (
+                    <ActivityIndicator color={C.sage} size="small" />
+                  ) : (
+                    <Feather name="crosshair" size={14} color={C.sage} />
+                  )}
+                  <Text style={s.mapActionText}>
+                    {locating ? 'Finding you…' : 'Use my location'}
+                  </Text>
+                </Pressable>
+                <Pressable style={s.mapActionBtn} onPress={() => setMapOpen(true)}>
+                  <Feather name="maximize-2" size={14} color={C.sage} />
+                  <Text style={s.mapActionText}>Expand map</Text>
+                </Pressable>
+              </View>
+
+              {deliveryLocation ? (
+                <View style={s.pinSummary}>
+                  <Feather name="map-pin" size={14} color={C.sage} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.pinTitle} numberOfLines={2}>
+                      {deliveryLocation.displayName ||
+                        deliveryLocation.address ||
+                        'Pinned delivery location'}
+                    </Text>
+                    <Text style={s.pinCoords}>
+                      {deliveryLocation.latitude.toFixed(5)},{' '}
+                      {deliveryLocation.longitude.toFixed(5)}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <Text style={s.phoneHint}>
+                  Search, use your location, or tap the map to drop your delivery pin.
+                </Text>
+              )}
+
               {/* Delivery Address */}
               <Text style={s.inputLabel}>SHIPPING ADDRESS (NEPAL)</Text>
               <TextInput
@@ -356,6 +604,59 @@ export default function CartScreen() {
                   Confirm Order · {formatCurrency(grandTotal)}
                 </Text>
               )}
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Full-screen map picker (scroll-free, so panning and pin dragging work) */}
+      <Modal
+        visible={mapOpen}
+        animationType="slide"
+        onRequestClose={() => setMapOpen(false)}
+      >
+        <View
+          style={[
+            s.mapModal,
+            { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 },
+          ]}
+        >
+          <View style={s.modalHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.modalTitle}>Pin delivery location</Text>
+              <Text style={s.phoneHint}>
+                Tap the map or drag the pin to fine-tune the exact spot.
+              </Text>
+            </View>
+            <Pressable onPress={() => setMapOpen(false)} hitSlop={12}>
+              <Feather name="x" size={20} color={C.ink} />
+            </Pressable>
+          </View>
+
+          <DeliveryMap
+            fill
+            latitude={deliveryLocation?.latitude ?? null}
+            longitude={deliveryLocation?.longitude ?? null}
+            onPick={pinAt}
+          />
+
+          <View style={s.mapFooter}>
+            <Pressable
+              style={s.mapActionBtn}
+              onPress={() => void locateMe()}
+              disabled={locating}
+            >
+              {locating ? (
+                <ActivityIndicator color={C.sage} size="small" />
+              ) : (
+                <Feather name="crosshair" size={14} color={C.sage} />
+              )}
+              <Text style={s.mapActionText}>
+                {locating ? 'Finding you…' : 'Use my location'}
+              </Text>
+            </Pressable>
+            <Pressable style={s.doneBtn} onPress={() => setMapOpen(false)}>
+              <Text style={s.doneBtnText}>Done</Text>
             </Pressable>
           </View>
         </View>
@@ -663,6 +964,125 @@ const s = StyleSheet.create({
     fontSize: 10.5,
     color: C.muted,
     marginTop: 3,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    borderRadius: 12,
+    height: 44,
+    paddingHorizontal: 12,
+    fontFamily: F.sansRegular,
+    fontSize: 13,
+    color: C.ink,
+  },
+  searchBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: C.sage,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resultsBox: {
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    borderRadius: 12,
+    marginTop: 6,
+    overflow: 'hidden',
+  },
+  resultItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E8E2D8',
+  },
+  resultText: {
+    flex: 1,
+    fontFamily: F.sansRegular,
+    fontSize: 12,
+    color: C.ink,
+  },
+  searchHint: {
+    fontFamily: F.sansRegular,
+    fontSize: 11,
+    color: C.ink2,
+    marginTop: 5,
+  },
+  mapActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  mapActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    backgroundColor: '#FAF8F5',
+  },
+  mapActionText: {
+    fontFamily: F.sans,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: C.sage,
+  },
+  pinSummary: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#EDF5EF',
+  },
+  pinTitle: {
+    fontFamily: F.sans,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: C.ink,
+  },
+  pinCoords: {
+    fontFamily: F.mono,
+    fontSize: 10.5,
+    color: C.muted,
+    marginTop: 2,
+  },
+  mapModal: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+  },
+  mapFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+  },
+  doneBtn: {
+    backgroundColor: C.sage,
+    borderRadius: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+  },
+  doneBtnText: {
+    color: '#FFFFFF',
+    fontFamily: F.sans,
+    fontSize: 13,
+    fontWeight: '600',
   },
   paymentOptions: {
     gap: 8,
