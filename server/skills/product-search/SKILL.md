@@ -5,7 +5,24 @@ description: Searches the skincare product database to find products matching us
 
 ## What this skill is for
 
-This skill provides a robust, read-only database search tool for finding skincare products in the Lucent marketplace. It is designed to support the skin-analysis workflow: after the agent identifies a user's skin concerns from a photo, it uses this tool to find and recommend relevant products.
+This skill provides read-only tools for finding skincare products in the Lucent marketplace. It is designed to support the skin-analysis workflow: after the agent identifies a user's skin concerns from a photo, it uses these tools to find and recommend relevant products.
+
+## Two tools: pick the right one
+
+- **`semantic_product_search`** — matches products to a skin *profile* by meaning
+  (skin type, concerns, tone, a described need). This is the default for
+  recommendations after a skin analysis. It works with zero user history
+  (cold start) because it compares the profile against product descriptions and
+  ingredients. Accepts optional hard filters: category, price range, stock, and
+  `avoid_ingredients`.
+- **`search_products`** — exact keyword/field search (ingredient names, titles,
+  a specific concern string). Use when the user names an exact ingredient, or
+  when you need strict lexical filtering rather than best-fit ranking.
+
+If a user asks "what should I use for my skin?" prefer
+`semantic_product_search` with their profile. If they ask "do you have anything
+with niacinamide?", either tool works; `search_products` is precise for the
+exact ingredient.
 
 ## When this skill activates
 
@@ -52,12 +69,30 @@ The tool returns a list of matching products with:
 - Seller store name
 - Product URL for the marketplace
 
+## `semantic_product_search` parameters
+
+- `query` (string): free-text need, e.g. "lightweight moisturizer for oily skin"
+- `skin_concerns` (string): comma-separated, e.g. "acne, dark spots"
+- `skin_type` (string): e.g. "oily", "dry, sensitive"
+- `tone` (string): skin tone / Fitzpatrick descriptor, if relevant
+- `ingredients` (string): ingredients the user wants
+- `avoid_ingredients` (string): comma-separated ingredients to exclude
+  (products listing any are dropped)
+- `category` (string): category slug, e.g. "serums"
+- `min_price` / `max_price` (number): price bounds
+- `in_stock` (boolean): only products with stock
+- `limit` (number): max results (default 10, max 20)
+- `min_similarity` (number): drop results below this cosine score (0–1)
+
+Each result includes a `similarity` score (higher = closer match).
+
 ## Usage in skin analysis workflow
 
 After analyzing a user's skin photo:
 1. Identify the key skin concerns (acne, dryness, dark spots, etc.)
 2. Determine the user's likely skin type from the photo
-3. Call `search_products` with the identified concerns and skin type
+3. Call `semantic_product_search` with the concerns and skin type (add `tone`
+   or a short `query` if the photo gives useful context)
 4. Present the top matching products to the user with clickable links
 
 ## Important notes
