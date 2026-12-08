@@ -56,6 +56,14 @@ def _run_query(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
             return cur.fetchall()
 
 
+def close_pool() -> None:
+    """Close the shared connection pool (call on shutdown)."""
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
+
+
 # ---------------------------------------------------------------------------
 # Helper: build ILIKE conditions for comma-separated fields
 # ---------------------------------------------------------------------------
@@ -299,9 +307,11 @@ async def search_products(
             "title": row["title"],
             "slug": row["slug"],
             "description": row["description"][:500] + ("..." if len(row["description"] or "") > 500 else ""),
-            "price": row["price"],
-            "discount_price": row["discountPrice"],
-            "effective_price": effective_price,
+            "price": float(row["price"]),
+            "discount_price": float(row["discountPrice"])
+            if row["discountPrice"] is not None
+            else None,
+            "effective_price": float(effective_price),
             "stock": row["stock"],
             "in_stock": row["stock"] > 0,
             "skin_type": row["skinType"],
