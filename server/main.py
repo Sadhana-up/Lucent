@@ -30,8 +30,9 @@ from google.adk.tools.function_tool import FunctionTool
 from google.adk.tools.skill_toolset import SkillToolset
 from google.genai import types
 
-# Import the product search tool
-from tools import search_products
+# Import the product search tools
+from tools import search_products, semantic_product_search
+from tools.product_search import close_pool
 
 load_dotenv()
 
@@ -220,7 +221,11 @@ root_agent = Agent(
     name="root_agent",
     description="Ai agent that can answer questions and perform tasks.",
     instruction=INSTRUCTION,
-    tools=[skill_toolset, FunctionTool(func=search_products)],
+    tools=[
+        skill_toolset,
+        FunctionTool(func=search_products),
+        FunctionTool(func=semantic_product_search),
+    ],
     before_model_callback=before_model_callback,
     generate_content_config=types.GenerateContentConfig(
         thinking_config=types.ThinkingConfig(
@@ -281,6 +286,7 @@ async def lifespan(app: FastAPI):
     # Dispose the async DB engine on shutdown so pooled connections close
     # cleanly instead of being torn down by the process.
     await session_service.close()
+    close_pool()
 
 
 app = FastAPI(title="Chat Backend", lifespan=lifespan)
