@@ -265,3 +265,68 @@ export async function getRecommendations(
 
   return ranked;
 }
+
+// ─── Shop-page ranking (keyword match, no ML) ───────────────────────────────
+// Products whose skin type / concerns / ingredients overlap the user's
+// onboarding keywords float to the top; ties keep a random order so the
+// catalog still rotates. With no onboarding data the whole catalog is shuffled.
+
+type RankableProduct = {
+  id: string;
+  title: string;
+  skinType: string | null;
+  skinConcerns: string | null;
+  ingredients: string | null;
+};
+
+export type SkinProfile = {
+  skinType?: string | null;
+  skinConcerns?: string | null;
+} | null;
+
+function tokenizeProfile(value?: string | null): string[] {
+  return (value ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 1);
+}
+
+function shuffled<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+export function rankProductIds(
+  products: RankableProduct[],
+  profile: SkinProfile,
+): string[] {
+  const keywords = [
+    ...new Set([
+      ...tokenizeProfile(profile?.skinType),
+      ...tokenizeProfile(profile?.skinConcerns),
+    ]),
+  ];
+
+  // Stable sort on a shuffled list: unmatched ties stay randomly ordered.
+  const ids = shuffled(products.map((product) => product.id));
+  if (keywords.length === 0) return ids;
+
+  const scores = new Map<string, number>();
+  for (const product of products) {
+    const haystack = new Set(
+      tokenizeProfile(
+        `${product.title} ${product.skinType ?? ""} ${product.skinConcerns ?? ""} ${product.ingredients ?? ""}`,
+      ),
+    );
+    scores.set(
+      product.id,
+      keywords.filter((keyword) => haystack.has(keyword)).length,
+    );
+  }
+
+  return ids.sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0));
+}

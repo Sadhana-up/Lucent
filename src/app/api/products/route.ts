@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { parseStockQuantity } from "@/lib/utils";
 import { lazySweepExpiredReservations } from "@/lib/inventory";
 import { trackActivity } from "@/lib/activity";
+import { rankProductIds } from "@/lib/recommendations";
 
 export async function GET(request: NextRequest) {
   try {
@@ -73,30 +74,55 @@ export async function GET(request: NextRequest) {
       }
     })();
 
+    const include = {
+      images: { orderBy: { sortOrder: "asc" as const } },
+      category: { select: { id: true, name: true, slug: true } },
+      seller: {
+        select: {
+          storeName: true,
+          storeSlug: true,
+          logo: true,
+          isVerified: true,
+        },
+      },
+      reviews: { select: { rating: true } },
+    };
+
+    // Plain browse (no search, filters or explicit sort): rank the catalog for
+    // the user — onboarding keyword matches first, otherwise a random shuffle.
+    let rankedIds: string[] | null = null;
+    if (!search && !categorySlug && !skinType && !minPrice && !maxPrice && sort === "newest") {
+      const [rows, session] = await Promise.all([
+        prisma.product.findMany({
+          where,
+          select: { id: true, title: true, skinType: true, skinConcerns: true, ingredients: true },
+        }),
+        auth.api.getSession({ headers: request.headers }),
+      ]);
+      const profile = session?.user
+        ? await prisma.user.findUnique({
+            where: { id: session.user.id },
+            select: { skinType: true, skinConcerns: true },
+          })
+        : null;
+      rankedIds = rankProductIds(rows, profile);
+    }
+
+    const pageIds = rankedIds ? rankedIds.slice(skip, skip + limit) : null;
+
     const [products, total] = await Promise.all([
       prisma.product.findMany({
-        where,
-        include: {
-          images: { orderBy: { sortOrder: "asc" } },
-          category: { select: { id: true, name: true, slug: true } },
-          seller: {
-            select: {
-              storeName: true,
-              storeSlug: true,
-              logo: true,
-              isVerified: true,
-            },
-          },
-          reviews: {
-            select: { rating: true },
-          },
-        },
-        orderBy,
-        skip,
-        take: limit,
+        where: pageIds ? { ...where, id: { in: pageIds } } : where,
+        include,
+        ...(pageIds ? {} : { orderBy, skip, take: limit }),
       }),
       prisma.product.count({ where }),
     ]);
+
+    if (pageIds) {
+      const position = new Map(pageIds.map((id, index) => [id, index]));
+      products.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+    }
 
     const formatted = products.map((p) => {
       const totalRating = p.reviews.reduce((acc, r) => acc + r.rating, 0);

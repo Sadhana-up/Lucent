@@ -14,7 +14,8 @@
     "verify:onboarding": "npx tsx scripts/verify-onboarding.ts",
     "verify:seller": "npx tsx scripts/verify-seller-verification.ts",
     "verify:reservations": "npx tsx scripts/verify-reservations.ts",
-    "verify:routines": "npx tsx scripts/verify-routines.ts"
+    "verify:routines": "npx tsx scripts/verify-routines.ts",
+    "verify:ranking": "npx tsx scripts/verify-ranking.ts"
   },
   "prisma": {
     "seed": "npx tsx prisma/seed.ts"
