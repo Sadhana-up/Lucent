@@ -4,8 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
+  Eye,
+  EyeOff,
   Loader2,
   MapPin,
   Package,
@@ -14,6 +17,7 @@ import {
   Star,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -83,6 +87,14 @@ export default function AccountPage() {
   const [form, setForm] = useState({ ...emptyAddress });
   const [addressSaving, setAddressSaving] = useState(false);
   const [addressError, setAddressError] = useState("");
+
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteEmail, setDeleteEmail] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [showDeletePassword, setShowDeletePassword] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   useEffect(() => {
     if (!isPending && !session) {
@@ -217,6 +229,36 @@ export default function AccountPage() {
       body: JSON.stringify({ isDefault: true }),
     });
     if (res.ok) await loadAddresses();
+  };
+
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDeleting(true);
+    setDeleteError("");
+
+    try {
+      const res = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirm: deleteConfirm,
+          confirmEmail: deleteEmail,
+          password: deletePassword || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to delete account");
+      }
+
+      // The server already revoked every session and cleared the cookie.
+      await authClient.signOut().catch(() => undefined);
+      router.replace("/");
+      router.refresh();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete account");
+      setDeleting(false);
+    }
   };
 
   if (isPending || !session?.user) {
@@ -557,7 +599,169 @@ export default function AccountPage() {
             )}
           </CardContent>
         </Card>
+
+        <Card
+          className="glass-card rounded-2xl"
+          style={{ borderColor: "rgba(181, 74, 74, 0.28)" }}
+        >
+          <CardContent className="p-6 space-y-4">
+            <div
+              className="flex items-center gap-2 pb-3"
+              style={{ borderBottom: `1px solid ${C.borderLight}` }}
+            >
+              <AlertTriangle size={18} style={{ color: C.danger }} />
+              <h2 className="text-lg font-semibold" style={{ color: C.danger }}>
+                Delete account
+              </h2>
+            </div>
+            <p className="text-sm leading-relaxed" style={{ color: C.textSecondary }}>
+              Permanently delete your profile, saved addresses, reviews, routines,
+              wishlist, cart, notifications and sign-in access. Orders required for
+              accounting and dispute handling are retained without delivery details.
+              You must complete or cancel any active order first.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-xl"
+              style={{ borderColor: C.danger, color: C.danger }}
+              onClick={() => {
+                setDeleteOpen(true);
+                setDeleteError("");
+                setDeleteConfirm("");
+                // Prefill: an empty-but-placeholdered field made submit fail silently.
+                setDeleteEmail(session?.user.email ?? "");
+                setDeletePassword("");
+                setShowDeletePassword(false);
+              }}
+            >
+              <Trash2 className="w-4 h-4 mr-2" /> Delete my account
+            </Button>
+          </CardContent>
+        </Card>
       </main>
+
+      {deleteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: "rgba(15, 23, 42, 0.5)" }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-title"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 id="delete-account-title" className="text-lg font-bold" style={{ color: C.danger }}>
+                  Delete your account permanently?
+                </h3>
+                <p className="text-xs mt-1" style={{ color: C.textSecondary }}>
+                  This cannot be undone. Your sign-in access and personal data will be removed.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setDeleteOpen(false)}
+                disabled={deleting}
+                className="p-1 rounded-lg"
+                style={{ color: C.textMuted }}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleDeleteAccount} className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
+                  Type DELETE to confirm
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={deleteConfirm}
+                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  placeholder="DELETE"
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none"
+                  style={{ border: `1px solid ${C.border}`, color: C.text }}
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
+                  Confirm your email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={deleteEmail}
+                  onChange={(e) => setDeleteEmail(e.target.value)}
+                  placeholder={session.user.email}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none"
+                  style={{ border: `1px solid ${C.border}`, color: C.text }}
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
+                  Password (email/password accounts)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showDeletePassword ? "text" : "password"}
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder="Leave blank for Google-only accounts"
+                    className="w-full pl-3.5 pr-11 py-2.5 rounded-xl text-sm outline-none"
+                    style={{ border: `1px solid ${C.border}`, color: C.text }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowDeletePassword((v) => !v)}
+                    aria-label={showDeletePassword ? "Hide password" : "Show password"}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 transition-colors"
+                    style={{ color: C.textMuted }}
+                  >
+                    {showDeletePassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+                <p className="text-[11px] mt-1" style={{ color: C.textMuted }}>
+                  Google-only accounts must have signed in within the last 15 minutes.
+                </p>
+              </div>
+
+              {deleteError && (
+                <p className="text-sm" style={{ color: C.danger }}>{deleteError}</p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="rounded-xl"
+                  disabled={deleting}
+                  onClick={() => setDeleteOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className="rounded-xl"
+                  disabled={deleting || deleteConfirm !== "DELETE"}
+                  style={{ background: C.danger, color: "#fff" }}
+                >
+                  {deleting ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-4 h-4 mr-2" />
+                  )}
+                  Delete permanently
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

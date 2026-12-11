@@ -43,6 +43,16 @@ export async function PATCH(request: NextRequest) {
     const body = await request.json().catch(() => null);
     const data: Record<string, unknown> = {};
 
+    if (body?.image === null || body?.image === "") {
+      data.image = null;
+    } else if (typeof body?.image === "string") {
+      // Only accept images produced by our own validated upload endpoint.
+      if (!/^\/uploads\/[a-f0-9]{32}\.webp$/.test(body.image)) {
+        return NextResponse.json({ error: "Invalid profile image." }, { status: 400 });
+      }
+      data.image = body.image;
+    }
+
     if (typeof body?.name === "string") {
       const trimmed = body.name.trim().slice(0, 100);
       if (!trimmed) {
