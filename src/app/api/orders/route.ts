@@ -2,17 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { validateNepaliPhone } from "@/lib/utils";
-import {
-  initiateKhaltiPayment,
-  isKhaltiConfigured,
-  toKhaltiPhone,
-  toPaisa,
-} from "@/lib/khalti";
-import { RESERVATION_TTL_MS } from "@/lib/inventory";
 import { trackActivity } from "@/lib/activity";
 import { isWithinNepal } from "@/lib/geo";
-
-const MAX_QUANTITY = 20;
+import { isValidIdempotencyKey } from "@/lib/idempotency";
+import { rateLimitDb } from "@/lib/rate-limit-db";
+import { OrderError, createCodOrder, MAX_QUANTITY } from "@/lib/order-service";
 
 export async function POST(request: NextRequest) {
   try {
@@ -26,12 +20,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
 
+    if (body.paymentMethod && body.paymentMethod !== "cod") {
+      return NextResponse.json(
+        { error: "Only cash on delivery is available at launch." },
+        { status: 400 },
+      );
+    }
+
     const {
       items,
       shippingAddress,
       contactPhone,
       notes,
-      paymentMethod = "khalti",
       latitude,
       longitude,
     } = body;
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
     if (!shippingAddress || !contactPhone) {
       return NextResponse.json(
         { error: "Shipping address and contact phone are required" },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
     if (hasLatitude !== hasLongitude) {
       return NextResponse.json(
         { error: "Both latitude and longitude are required together" },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -65,39 +65,41 @@ export async function POST(request: NextRequest) {
       if (!isWithinNepal(deliveryLatitude, deliveryLongitude)) {
         return NextResponse.json(
           { error: "Delivery location must be inside Nepal" },
-          { status: 400 }
+          { status: 400 },
         );
       }
     }
 
     if (!validateNepaliPhone(contactPhone)) {
       return NextResponse.json(
-        { error: "Invalid phone number. Please enter a valid Nepali phone number (e.g., +977-98XXXXXXXX)" },
-        { status: 400 }
+        {
+          error:
+            "Invalid phone number. Please enter a valid Nepali phone number (e.g., +977-98XXXXXXXX)",
+        },
+        { status: 400 },
       );
     }
 
-    // Validate items — deduplicate, check quantities
+    // Validate, deduplicate and cap quantities before touching the database.
     const seenProducts = new Set<string>();
-    const validatedItems: Array<{
-      productId: string;
-      quantity: number;
-    }> = [];
+    const validatedItems: Array<{ productId: string; quantity: number }> = [];
 
     for (const item of items) {
       if (!item.productId || typeof item.productId !== "string") {
-        return NextResponse.json({ error: "Each item must have a productId" }, { status: 400 });
+        return NextResponse.json(
+          { error: "Each item must have a productId" },
+          { status: 400 },
+        );
       }
       const qty = Number(item.quantity);
       if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QUANTITY) {
         return NextResponse.json(
           { error: `Quantity for item must be between 1 and ${MAX_QUANTITY}` },
-          { status: 400 }
+          { status: 400 },
         );
       }
       if (seenProducts.has(item.productId)) {
-        // merge duplicates
-        const existing = validatedItems.find((v) => v.productId === item.productId);
+        const existing = validatedItems.find((value) => value.productId === item.productId);
         if (existing) existing.quantity += qty;
       } else {
         seenProducts.add(item.productId);
@@ -105,206 +107,80 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Build order inside a transaction with atomic stock decrement
-    const orderResult = await prisma.$transaction(async (tx) => {
-      let subtotal = 0;
-      const orderItemsData: Array<{
-        productId: string;
-        quantity: number;
-        price: number;
-        titleSnapshot: string;
-        priceSnapshot: number;
-        imageSnapshot: string | null;
-        sellerIdSnapshot: string;
-        stockReserved: boolean;
-      }> = [];
-      const productTitles: string[] = [];
+    const idempotencyKey = (
+      request.headers.get("idempotency-key") ??
+      request.headers.get("x-idempotency-key") ??
+      ""
+    ).trim();
 
-      for (const item of validatedItems) {
-        const product = await tx.product.findUnique({
-          where: { id: item.productId },
-          include: { images: { where: { isPrimary: true }, take: 1 } },
-        });
-
-        if (!product) {
-          throw new Error(`Product not found: ${item.productId}`);
-        }
-        if (product.status !== "ACTIVE") {
-          throw new Error(`Product "${product.title}" is not available`);
-        }
-
-        // Atomic stock check and decrement
-        const effectivePrice = product.discountPrice !== null && Number(product.discountPrice) > 0
-          ? Number(product.discountPrice)
-          : Number(product.price);
-
-        const updated = await tx.product.updateMany({
-          where: {
-            id: product.id,
-            stock: { gte: item.quantity },
-          },
-          data: {
-            stock: { decrement: item.quantity },
-          },
-        });
-
-        if (updated.count === 0) {
-          throw new Error(`Insufficient stock for "${product.title}"`);
-        }
-
-        subtotal += effectivePrice * item.quantity;
-        productTitles.push(product.title);
-
-        orderItemsData.push({
-          productId: product.id,
-          quantity: item.quantity,
-          price: effectivePrice,
-          titleSnapshot: product.title,
-          priceSnapshot: effectivePrice,
-          imageSnapshot: product.images[0]?.url ?? null,
-          sellerIdSnapshot: product.sellerId,
-          stockReserved: true,
-        });
-      }
-
-      const totalAmount = subtotal; // could add shippingFee, discounts later
-      const isCod = paymentMethod === "cod" || paymentMethod === "cash_on_delivery" || !isKhaltiConfigured();
-      const reservationExpiresAt = new Date(Date.now() + RESERVATION_TTL_MS);
-
-      // Generate a unique order number (UUID-based to prevent collisions)
-      const { randomBytes } = await import("crypto");
-      const suffix = randomBytes(4).toString("hex").toUpperCase();
-      const orderNumber = `LUC-${Date.now().toString().slice(-6)}-${suffix}`;
-
-      const order = await tx.order.create({
-        data: {
-          orderNumber,
-          customerId: session.user.id,
-          status: "PENDING",
-          paymentProvider: isCod ? "cod" : "khalti",
-          paymentStatus: "UNPAID",
-          subtotal,
-          totalAmount,
-          shippingAddress,
-          latitude: deliveryLatitude,
-          longitude: deliveryLongitude,
-          contactPhone,
-          notes,
-          reservationExpiresAt,
-          items: {
-            create: orderItemsData,
-          },
-        },
-        include: {
-          items: {
-            include: {
-              product: {
-                include: { images: { orderBy: { sortOrder: "asc" }, take: 1 } },
-              },
-            },
-          },
-        },
-      });
-
-      // Log order event
-      await tx.orderEvent.create({
-        data: {
-          orderId: order.id,
-          actorId: session.user.id,
-          actorRole: "customer",
-          event: "order_created",
-          note: "Order placed",
-        },
-      });
-
-      // Remember the buyer's latest delivery point for faster future checkout.
-      if (deliveryLatitude !== null && deliveryLongitude !== null) {
-        await tx.user.update({
-          where: { id: session.user.id },
-          data: {
-            latitude: deliveryLatitude,
-            longitude: deliveryLongitude,
-            deliveryAddress: shippingAddress,
-          },
-        });
-      }
-
-      return { order, isCod, totalAmount };
-    });
-
-    const { order, isCod, totalAmount } = orderResult;
-
-    for (const item of validatedItems) {
-      trackActivity({
-        userId: session.user.id,
-        type: "PURCHASE",
-        productId: item.productId,
-        metadata: { orderId: order.id, quantity: item.quantity },
-      });
-    }
-
-    if (isCod) {
-      return NextResponse.json(
-        { order, paymentMethod: "cod", message: "Order placed successfully with Cash on Delivery" },
-        { status: 201 }
-      );
-    }
-
-    // Hand off to Khalti
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() || request.nextUrl.origin;
-
-    try {
-      const payment = await initiateKhaltiPayment({
-        return_url: `${appUrl}/api/payment/khalti/return`,
-        website_url: appUrl,
-        amount: toPaisa(totalAmount),
-        purchase_order_id: order.id,
-        purchase_order_name: order.items[0]?.titleSnapshot || order.orderNumber,
-        customer_info: {
-          name: session.user.name,
-          email: session.user.email,
-          phone: toKhaltiPhone(contactPhone),
-        },
-      });
-
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { paymentRef: payment.pidx },
-      });
-
-      return NextResponse.json(
-        { order, paymentUrl: payment.payment_url, pidx: payment.pidx },
-        { status: 201 }
-      );
-    } catch (paymentError) {
-      console.warn("Khalti initiation failed, falling back to COD:", paymentError);
-      const updatedOrder = await prisma.order.update({
-        where: { id: order.id },
-        data: { paymentProvider: "cod" },
-        include: {
-          items: {
-            include: {
-              product: { include: { images: { take: 1 } } },
-            },
-          },
-        },
-      });
+    if (!isValidIdempotencyKey(idempotencyKey)) {
       return NextResponse.json(
         {
-          order: updatedOrder,
-          paymentMethod: "cod",
-          fallback: true,
-          message: "Khalti gateway unavailable, placed as Cash on Delivery",
+          error:
+            "A valid Idempotency-Key header is required (8-128 letters, digits, '.', '_', ':' or '-').",
         },
-        { status: 201 }
+        { status: 400 },
       );
     }
-  } catch (error: unknown) {
-    console.error("Error creating order:", error);
-    const message = error instanceof Error ? error.message : "Failed to create order";
-    if (message.includes("not found") || message.includes("not available") || message.includes("Insufficient stock")) {
-      return NextResponse.json({ error: message }, { status: 400 });
+
+    // Durable, per-user limit. 15 checkouts per 10 minutes is well above
+    // normal usage but stops order spam and accidental request loops.
+    const limited = await rateLimitDb(`orders:create:${session.user.id}`, {
+      windowMs: 10 * 60 * 1000,
+      max: 15,
+    });
+
+    if (!limited.allowed) {
+      return NextResponse.json(
+        { error: "Too many checkout attempts. Please wait and try again." },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(Math.max(1, Math.ceil(limited.retryAfterMs / 1000))),
+            "X-RateLimit-Limit": String(limited.limit),
+            "X-RateLimit-Remaining": "0",
+          },
+        },
+      );
     }
+
+    const result = await createCodOrder({
+      userId: session.user.id,
+      items: validatedItems,
+      shippingAddress: String(shippingAddress),
+      contactPhone: String(contactPhone),
+      notes: typeof notes === "string" ? notes : null,
+      latitude: deliveryLatitude,
+      longitude: deliveryLongitude,
+      idempotencyKey,
+    });
+
+    if (!result.replay) {
+      for (const item of validatedItems) {
+        void trackActivity({
+          userId: session.user.id,
+          type: "PURCHASE",
+          productId: item.productId,
+          metadata: { orderId: result.order.id, quantity: item.quantity },
+        });
+      }
+    }
+
+    return NextResponse.json(
+      {
+        order: result.order,
+        paymentMethod: "cod",
+        replay: result.replay,
+        message: "Order placed successfully with Cash on Delivery",
+      },
+      { status: 201 },
+    );
+  } catch (error: unknown) {
+    if (error instanceof OrderError) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    }
+
+    console.error("Error creating order:", error);
     return NextResponse.json({ error: "Failed to create order" }, { status: 500 });
   }
 }
@@ -328,8 +204,21 @@ export async function GET(request: NextRequest) {
           items: {
             include: {
               product: {
-                include: { images: { orderBy: { sortOrder: "asc" }, take: 1 } },
+                include: {
+                  images: { orderBy: { sortOrder: "asc" }, take: 1 },
+                },
               },
+            },
+          },
+          fulfillments: {
+            select: {
+              id: true,
+              sellerId: true,
+              status: true,
+              trackingNumber: true,
+              carrier: true,
+              deliveredAt: true,
+              cashCollectedAt: true,
             },
           },
         },

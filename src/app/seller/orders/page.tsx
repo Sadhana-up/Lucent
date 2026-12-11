@@ -118,11 +118,15 @@ export default function SellerOrdersPage() {
             ? {
                 ...item,
                 status: updated.status,
+                orderStatus: updated.orderStatus,
+                paymentStatus: updated.paymentStatus,
                 refundStatus: updated.refundStatus,
                 refundReason: updated.refundReason,
                 refundedAt: updated.refundedAt,
                 trackingNumber: updated.trackingNumber,
                 carrier: updated.carrier,
+                cashCollectedAt: updated.cashCollectedAt,
+                canMarkCashCollected: updated.canMarkCashCollected,
                 cancelledAt: updated.cancelledAt,
                 cancelReason: updated.cancelReason,
               }
@@ -328,6 +332,17 @@ export default function SellerOrdersPage() {
                         </span>
                       )}
                     </div>
+                    {order.canMarkCashCollected && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleAction(order, "mark_cash_collected")}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200 disabled:opacity-50"
+                        style={{ ...actionButtonStyle, borderColor: C.primary, color: C.primary }}
+                      >
+                        Mark cash collected
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="p-1.5 rounded-lg transition-all duration-200"
@@ -557,6 +572,12 @@ export default function SellerOrdersPage() {
                             Reason: {order.refundReason}
                           </p>
                         )}
+                        {order.isMultiSeller ? (
+                          <p className="text-xs" style={{ color: C.textSecondary }}>
+                            This order contains items from more than one seller. Returns and
+                            refunds are coordinated by Lucent support.
+                          </p>
+                        ) : (
                         <div className="flex flex-wrap gap-2">
                           {order.status === "RETURN_REQUESTED" && (
                             <>
@@ -624,6 +645,7 @@ export default function SellerOrdersPage() {
                             </button>
                           )}
                         </div>
+                        )}
                       </div>
                     )}
                   </CardContent>

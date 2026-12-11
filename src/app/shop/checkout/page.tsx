@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Loader2, MapPin, CreditCard, Truck, ChevronRight } from "lucide-react";
+import { Loader2, MapPin, Truck, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { authClient } from "@/lib/auth-client";
@@ -62,7 +62,8 @@ export default function CheckoutPage() {
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"khalti" | "cod">("cod");
+  // Persisted across network retries so a retried checkout cannot duplicate.
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const [form, setForm] = useState({
     shippingAddress: "",
@@ -275,6 +276,10 @@ export default function CheckoutPage() {
 
     setLoading(true);
 
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = crypto.randomUUID();
+    }
+
     try {
       // Build order items from server-side cart
       const items = cartItems.map((i) => ({
@@ -284,13 +289,16 @@ export default function CheckoutPage() {
 
       const res = await fetch("/api/orders", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKeyRef.current,
+        },
         body: JSON.stringify({
           items,
           shippingAddress: fullAddress,
           contactPhone: form.contactPhone,
           notes: form.notes,
-          paymentMethod,
+          paymentMethod: "cod",
           latitude: deliveryLocation.latitude,
           longitude: deliveryLocation.longitude,
         }),
@@ -303,17 +311,14 @@ export default function CheckoutPage() {
           router.push("/sign-in?callbackUrl=/shop/checkout");
           return;
         }
+        if (res.status === 409 && data.code === "IDEMPOTENCY_CONFLICT") {
+          idempotencyKeyRef.current = null;
+        }
         throw new Error(data.error || "Failed to place order");
       }
 
-      // Clear server cart
-      await fetch("/api/cart?clear=true", { method: "DELETE" });
-
-      if (data.paymentUrl) {
-        window.location.href = data.paymentUrl;
-        return;
-      }
-
+      idempotencyKeyRef.current = null;
+      // The server clears the cart atomically with order creation.
       router.push("/shop/orders");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to place order");
@@ -502,39 +507,19 @@ export default function CheckoutPage() {
 
                     <div className="pt-2">
                       <label className="text-sm font-semibold block mb-2" style={{ color: C.textSecondary }}>Payment Method *</label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setPaymentMethod("cod")}
-                          className="p-4 rounded-xl border text-left flex items-start gap-3 transition-all"
-                          style={{
-                            borderColor: paymentMethod === "cod" ? C.primary : C.border,
-                            background: paymentMethod === "cod" ? C.primaryGhost : C.bgCard,
-                          }}
-                        >
-                          <Truck className="w-5 h-5 shrink-0 mt-0.5" style={{ color: paymentMethod === "cod" ? C.primary : C.textMuted }} />
-                          <div>
-                            <span className="font-semibold text-sm block" style={{ color: C.text }}>Cash on Delivery</span>
-                            <span className="text-xs" style={{ color: C.textSecondary }}>Pay when your parcel arrives</span>
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setPaymentMethod("khalti")}
-                          className="p-4 rounded-xl border text-left flex items-start gap-3 transition-all"
-                          style={{
-                            borderColor: paymentMethod === "khalti" ? C.primary : C.border,
-                            background: paymentMethod === "khalti" ? C.primaryGhost : C.bgCard,
-                          }}
-                        >
-                          <CreditCard className="w-5 h-5 shrink-0 mt-0.5" style={{ color: paymentMethod === "khalti" ? C.primary : C.textMuted }} />
-                          <div>
-                            <span className="font-semibold text-sm block" style={{ color: C.text }}>Khalti ePayment</span>
-                            <span className="text-xs" style={{ color: C.textSecondary }}>Instant wallet / e-banking</span>
-                          </div>
-                        </button>
+                      <div
+                        className="p-4 rounded-xl border text-left flex items-start gap-3"
+                        style={{ borderColor: C.primary, background: C.primaryGhost }}
+                      >
+                        <Truck className="w-5 h-5 shrink-0 mt-0.5" style={{ color: C.primary }} />
+                        <div>
+                          <span className="font-semibold text-sm block" style={{ color: C.text }}>Cash on Delivery</span>
+                          <span className="text-xs" style={{ color: C.textSecondary }}>Pay in cash when your parcel arrives</span>
+                        </div>
                       </div>
+                      <p className="text-xs mt-2" style={{ color: C.textMuted }}>
+                        Online payment is not available during launch. No card or wallet details are collected.
+                      </p>
                     </div>
                   </div>
                 </CardContent>
@@ -586,10 +571,10 @@ export default function CheckoutPage() {
                     {loading ? (
                       <>
                         <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        {paymentMethod === "khalti" ? "Redirecting to Khalti..." : "Placing order..."}
+                        Placing order...
                       </>
                     ) : (
-                      `Confirm & ${paymentMethod === "khalti" ? "Pay with Khalti" : "Place Order (COD)"}`
+                      "Place Order (COD)"
                     )}
                   </Button>
 

@@ -1,12 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import {
-  canCancelOrder,
-  canRequestReturn,
-  canRequestRefund,
-} from "@/lib/orders";
-import { releaseOrderStock } from "@/lib/inventory";
+import { OrderError, cancelOrder, requestOrderAction } from "@/lib/order-service";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -36,6 +31,12 @@ export async function GET(request: NextRequest, { params }: Params) {
             },
           },
         },
+        fulfillments: {
+          include: {
+            seller: { select: { id: true, storeName: true, storeSlug: true, logo: true } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
         events: { orderBy: { createdAt: "asc" } },
       },
     });
@@ -49,14 +50,13 @@ export async function GET(request: NextRequest, { params }: Params) {
     const isAdmin = userRole === "admin";
 
     if (!isOwner && !isAdmin) {
-      // Check if this user is a seller of one of the items
       const sellerProfile = await prisma.sellerProfile.findUnique({
         where: { userId: session.user.id },
         select: { id: true },
       });
       const isSeller =
         sellerProfile &&
-        order.items.some((i) => i.product.sellerId === sellerProfile.id);
+        order.items.some((item) => item.product.sellerId === sellerProfile.id);
       if (!isSeller) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
@@ -82,107 +82,47 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
     }
 
-    const existing = await prisma.order.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "Order not found" }, { status: 404 });
-    }
-
-    const userRole = (session.user as { role?: string }).role;
-    const isOwner = existing.customerId === session.user.id;
-    const isAdmin = userRole === "admin";
-
-    if (!isOwner && !isAdmin) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    // Owner-only action-based handler
-    const action: string = body.action ?? "";
-    const reason: string = typeof body.reason === "string" ? body.reason.trim().slice(0, 1000) : "";
-    const now = new Date();
-    const updateData: Record<string, unknown> = {};
-    let eventNote = "";
+    const action = typeof body.action === "string" ? body.action : "";
+    const reason = typeof body.reason === "string" ? body.reason : "";
+    const role = (session.user as { role?: string }).role ?? "customer";
 
     if (action === "cancel" || action === "CANCEL") {
-      if (!isAdmin && !canCancelOrder(existing)) {
-        return NextResponse.json(
-          { error: "This order cannot be cancelled at this stage." },
-          { status: 400 }
-        );
-      }
-      updateData.status = "CANCELLED";
-      updateData.cancelledAt = now;
-      updateData.cancelReason = reason || "Cancelled by customer";
-      if (existing.paymentStatus === "PAID") {
-        updateData.refundStatus = "REQUESTED";
-        updateData.refundReason = reason || "Cancelled order refund";
-        updateData.refundRequestedAt = now;
-      }
-      eventNote = `Order cancelled by ${isAdmin ? "admin" : "customer"}`;
-    } else if (action === "request_return") {
-      if (!canRequestReturn(existing)) {
-        return NextResponse.json(
-          { error: "Return can only be requested for delivered orders." },
-          { status: 400 }
-        );
-      }
-      updateData.status = "RETURN_REQUESTED";
-      updateData.returnRequestedAt = now;
-      updateData.returnReason = reason;
-      if (existing.paymentStatus === "PAID") {
-        updateData.refundStatus = "REQUESTED";
-        updateData.refundRequestedAt = now;
-        updateData.refundReason = reason || "Return requested";
-      }
-      eventNote = "Return requested by customer";
-    } else if (action === "request_refund") {
-      const orderForRefund = {
-        status: existing.status,
-        paymentStatus: String(existing.paymentStatus),
-        refundStatus: existing.refundStatus,
-      };
-      if (!canRequestRefund(orderForRefund)) {
-        return NextResponse.json(
-          { error: "Refund cannot be requested at this stage." },
-          { status: 400 }
-        );
-      }
-      updateData.refundStatus = "REQUESTED";
-      updateData.refundReason = reason;
-      updateData.refundRequestedAt = now;
-      eventNote = "Refund requested by customer";
-    } else if (isAdmin && body.status) {
-      // Admin can directly set status
-      updateData.status = body.status;
-      eventNote = `Status set to ${body.status} by admin`;
-    } else {
-      return NextResponse.json(
-        { error: "Invalid or unsupported action." },
-        { status: 400 }
-      );
-    }
-
-    const updated = await prisma.order.update({
-      where: { id },
-      data: updateData,
-    });
-
-    if (action === "cancel" || action === "CANCEL") {
-      await releaseOrderStock(id);
-    }
-
-    // Record order event
-    await prisma.orderEvent.create({
-      data: {
+      const updated = await cancelOrder({
         orderId: id,
         actorId: session.user.id,
-        actorRole: isAdmin ? "admin" : "customer",
-        event: action || "status_update",
-        note: eventNote,
-      },
-    });
+        actorRole: role,
+        reason,
+      });
+      return NextResponse.json(updated);
+    }
 
-    return NextResponse.json(updated);
+    if (action === "request_return") {
+      const updated = await requestOrderAction({
+        orderId: id,
+        actorId: session.user.id,
+        actorRole: role,
+        action: "request_return",
+        reason,
+      });
+      return NextResponse.json(updated);
+    }
+
+    if (action === "request_refund") {
+      const updated = await requestOrderAction({
+        orderId: id,
+        actorId: session.user.id,
+        actorRole: role,
+        action: "request_refund",
+        reason,
+      });
+      return NextResponse.json(updated);
+    }
+
+    return NextResponse.json({ error: "Invalid or unsupported action." }, { status: 400 });
   } catch (error) {
+    if (error instanceof OrderError) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: error.status });
+    }
     console.error("Error updating order:", error);
     return NextResponse.json({ error: "Failed to update order" }, { status: 500 });
   }
