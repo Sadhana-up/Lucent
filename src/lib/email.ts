@@ -24,12 +24,19 @@ export async function sendEmail({
   to,
   subject,
   html,
+  idempotencyKey,
 }: {
   to: string;
   subject: string;
   html: string;
+  idempotencyKey?: string;
 }) {
   if (!resend) {
+    if (process.env.NODE_ENV === "production") {
+      // Do not silently lose transactional mail in production. Outbox events
+      // will retry instead of being marked delivered.
+      throw new Error("Email delivery is not configured: RESEND_API_KEY is missing.");
+    }
     console.log(`[AUTH EMAIL][NO_PROVIDER] to=${to} subject=${subject}`);
     return;
   }
@@ -41,12 +48,15 @@ export async function sendEmail({
   const fromAddress =
     !isProd && devEmailOverride ? "Lucent <onboarding@resend.dev>" : emailFrom;
 
-  const { error } = await resend.emails.send({
-    from: fromAddress,
-    to: recipient,
-    subject: effectiveSubject,
-    html,
-  });
+  const { error } = await resend.emails.send(
+    {
+      from: fromAddress,
+      to: recipient,
+      subject: effectiveSubject,
+      html,
+    },
+    idempotencyKey ? { idempotencyKey } : undefined,
+  );
 
   if (error) {
     console.error("[Email Error]", {
@@ -94,6 +104,7 @@ export async function sendNewOrderSellerEmail({
   contactPhone,
   shippingAddress,
   notes,
+  idempotencyKey,
 }: {
   to: string;
   storeName: string;
@@ -104,6 +115,7 @@ export async function sendNewOrderSellerEmail({
   contactPhone: string;
   shippingAddress: string;
   notes?: string | null;
+  idempotencyKey?: string;
 }) {
   const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
@@ -124,6 +136,7 @@ export async function sendNewOrderSellerEmail({
 
   await sendEmail({
     to,
+    idempotencyKey,
     subject: `New order ${orderNumber} — ${storeName}`,
     html: `
       <div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;padding:32px">
@@ -181,6 +194,7 @@ export async function sendSellerOrderUpdateEmail({
   statusLabel,
   refundStatusLabel,
   reason,
+  idempotencyKey,
 }: {
   to: string;
   storeName: string;
@@ -189,9 +203,11 @@ export async function sendSellerOrderUpdateEmail({
   statusLabel: string;
   refundStatusLabel: string;
   reason?: string | null;
+  idempotencyKey?: string;
 }) {
   await sendEmail({
     to,
+    idempotencyKey,
     subject: `Order update ${orderNumber} — ${storeName}`,
     html: `
       <div style="font-family:system-ui,sans-serif;max-width:520px;margin:0 auto;padding:32px">
@@ -237,6 +253,8 @@ export async function sendOrderConfirmationEmail({
   shippingAddress,
   contactPhone,
   paidAt,
+  paymentMethod,
+  idempotencyKey,
 }: {
   to: string;
   customerName: string;
@@ -246,8 +264,11 @@ export async function sendOrderConfirmationEmail({
   totalAmount: number;
   shippingAddress: string;
   contactPhone: string;
-  paidAt: Date;
+  paidAt?: Date | null;
+  paymentMethod?: string;
+  idempotencyKey?: string;
 }) {
+  const isCod = paymentMethod === "cod" || !paidAt;
   const itemRows = items
     .map(
       (item) => `
@@ -261,13 +282,15 @@ export async function sendOrderConfirmationEmail({
 
   await sendEmail({
     to,
-    subject: `Order confirmed — ${orderNumber}`,
+    idempotencyKey,
+    subject: `${isCod ? "Order received" : "Order confirmed"} — ${orderNumber}`,
     html: `
       <div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;padding:32px">
         <h2 style="color:#1e293b">Thanks for your order, ${escapeHtml(customerName)}</h2>
         <p style="color:#64748b">
-          We have received your payment. Your order
-          <strong style="color:#1e293b">${escapeHtml(orderNumber)}</strong> is confirmed.
+          ${isCod
+            ? `We have received your order <strong style="color:#1e293b">${escapeHtml(orderNumber)}</strong>. Please pay in cash when it is delivered.`
+            : `We have received your payment. Your order <strong style="color:#1e293b">${escapeHtml(orderNumber)}</strong> is confirmed.`}
         </p>
 
         <table style="width:100%;border-collapse:collapse;margin:16px 0">
@@ -281,7 +304,7 @@ export async function sendOrderConfirmationEmail({
           <tbody>${itemRows}</tbody>
           <tfoot>
             <tr style="border-top:2px solid #e2e8f0">
-              <td style="padding-top:8px;color:#1e293b;font-weight:700" colspan="2">Total paid</td>
+              <td style="padding-top:8px;color:#1e293b;font-weight:700" colspan="2">${isCod ? "Total due on delivery" : "Total paid"}</td>
               <td style="padding-top:8px;color:#2D5A3D;font-weight:700;text-align:right">${formatCurrency(totalAmount)}</td>
             </tr>
           </tfoot>
@@ -291,7 +314,7 @@ export async function sendOrderConfirmationEmail({
           <h3 style="color:#1e293b;margin:0 0 8px;font-size:15px">Delivery details</h3>
           <p style="color:#64748b;margin:4px 0">Shipping to: <strong style="color:#1e293b">${escapeHtml(shippingAddress)}</strong></p>
           <p style="color:#64748b;margin:4px 0">Contact phone: <strong style="color:#1e293b">${escapeHtml(contactPhone)}</strong></p>
-          <p style="color:#64748b;margin:4px 0">Paid on: <strong style="color:#1e293b">${paidAt.toLocaleString("en-GB")}</strong></p>
+          <p style="color:#64748b;margin:4px 0">Payment: <strong style="color:#1e293b">${isCod ? "Cash on delivery" : `Paid on ${paidAt!.toLocaleString("en-GB")}`}</strong></p>
         </div>
 
         <p style="margin-top:20px">
@@ -322,6 +345,7 @@ export async function sendBuyerOrderUpdateEmail({
   statusLabel,
   refundStatusLabel,
   reason,
+  idempotencyKey,
 }: {
   to: string;
   customerName: string;
@@ -330,9 +354,11 @@ export async function sendBuyerOrderUpdateEmail({
   statusLabel: string;
   refundStatusLabel: string;
   reason?: string | null;
+  idempotencyKey?: string;
 }) {
   await sendEmail({
     to,
+    idempotencyKey,
     subject: `Order update — ${orderNumber}`,
     html: `
       <div style="font-family:system-ui,sans-serif;max-width:520px;margin:0 auto;padding:32px">

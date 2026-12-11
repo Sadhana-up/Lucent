@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ShoppingBag,
+  Bell,
   User,
   LogOut,
   ChevronDown,
@@ -37,6 +38,7 @@ const C = {
   textMuted: "#8C8C85",
   border: "#EAE2D9",
   borderLight: "#F4EFE7",
+  danger: "#B54A4A",
 };
 
 interface StoreNavbarProps {
@@ -53,6 +55,7 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cartCount, setCartCount] = useState(0);
+  const [unreadCount, setUnreadCount] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Monitor scroll for header background
@@ -108,6 +111,42 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
       window.removeEventListener("focus", handleStorage);
     };
   }, [session?.user, isPending]);
+
+  // Notification badge — refreshed on navigation, focus and after the inbox
+  // marks something read. No socket/push is required.
+  useEffect(() => {
+    if (isPending) return;
+    if (!session?.user) {
+      setUnreadCount(0);
+      return;
+    }
+
+    let active = true;
+    const loadUnread = async () => {
+      try {
+        const res = await fetch("/api/notifications?limit=1");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active) setUnreadCount(data.unread ?? 0);
+      } catch {
+        // A badge failure must never break navigation.
+      }
+    };
+
+    void loadUnread();
+    const interval = setInterval(loadUnread, 60_000);
+    const handleUpdate = () => void loadUnread();
+
+    window.addEventListener("notifications-updated", handleUpdate);
+    window.addEventListener("focus", handleUpdate);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      window.removeEventListener("notifications-updated", handleUpdate);
+      window.removeEventListener("focus", handleUpdate);
+    };
+  }, [session?.user, isPending, pathname]);
 
   // Click outside + Escape listener for user dropdown
   useEffect(() => {
@@ -266,6 +305,26 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
           >
             <Search size={16} />
           </Link>
+
+          {/* Notifications inbox */}
+          {session?.user && (
+            <Link
+              href="/shop/notifications"
+              className="relative w-9 h-9 rounded-full flex items-center justify-center transition-all text-[#1E3D2A] bg-white/90 hover:bg-white border border-[#EAE2D9] shadow-2xs hover:border-[#2D5A3D]/40"
+              title="Notifications"
+              aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
+            >
+              <Bell size={16} />
+              {unreadCount > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 text-[10px] font-bold tabular-nums text-white rounded-full flex items-center justify-center shadow-xs ring-2 ring-[#FAF6F0]"
+                  style={{ background: C.danger }}
+                >
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
+              )}
+            </Link>
+          )}
 
           {/* Cart Icon with reactive counter badge */}
           <Link
@@ -465,6 +524,23 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
                       <span>Orders & Tracking</span>
                     </Link>
                     <Link
+                      href="/shop/notifications"
+                      className="flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Bell size={14} className="text-[#5A5F6B]" />
+                        <span>Notifications</span>
+                      </span>
+                      {unreadCount > 0 && (
+                        <span
+                          className="min-w-[18px] h-[18px] px-1 text-[10px] font-bold tabular-nums text-white rounded-full flex items-center justify-center"
+                          style={{ background: C.danger }}
+                        >
+                          {unreadCount > 99 ? "99+" : unreadCount}
+                        </span>
+                      )}
+                    </Link>
+                    <Link
                       href="/shop/wishlist"
                       className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
                     >
@@ -583,6 +659,12 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
                   className="px-3 py-2.5 bg-white rounded-xl text-xs font-semibold text-center border border-[#EAE2D9] hover:border-[#2D5A3D]/30"
                 >
                   My Orders
+                </Link>
+                <Link
+                  href="/shop/notifications"
+                  className="px-3 py-2.5 bg-white rounded-xl text-xs font-semibold text-center border border-[#EAE2D9] hover:border-[#2D5A3D]/30"
+                >
+                  Notifications{unreadCount > 0 ? ` (${unreadCount > 99 ? "99+" : unreadCount})` : ""}
                 </Link>
                 {isAdmin && (
                   <Link
