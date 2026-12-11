@@ -57,7 +57,7 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       ? Number(p.discountPrice)
       : Number(p.price);
 
-  // ── ORDER 1: Delivered & Paid via Khalti (Sophie Kim) ─────────────────────
+  // ── ORDER 1: Delivered & Paid with cash on delivery (Sophie Kim) ─────────────────────
   const o1Price1 = getEffPrice(pCleanser);
   const o1Price2 = getEffPrice(pVitC);
   const o1Total = o1Price1 + o1Price2;
@@ -69,10 +69,10 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       orderNumber: "LUC-100001-DELIVERED",
       customerId: sophie.id,
       status: "DELIVERED",
-      paymentProvider: "khalti",
+      paymentProvider: "cod",
       paymentStatus: "PAID",
-      paymentRef: "khalti_pidx_demo_001",
-      paymentTxnId: "TXN-KHL-884910",
+      paymentRef: null,
+      paymentTxnId: null,
       subtotal: o1Total,
       totalAmount: o1Total,
       currency: "NPR",
@@ -115,15 +115,15 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
   // Events for Order 1
   await prisma.orderEvent.createMany({
     data: [
-      { orderId: order1.id, actorId: sophie.id, actorRole: "customer", event: "order_created", note: "Order placed via Khalti online payment.", createdAt: new Date(Date.now() - 10 * 24 * 3600 * 1000) },
-      { orderId: order1.id, actorId: sophie.id, actorRole: "customer", event: "payment_confirmed", note: "Khalti payment confirmed (Ref: TXN-KHL-884910).", createdAt: new Date(Date.now() - 10 * 24 * 3600 * 1000 + 120000) },
+      { orderId: order1.id, actorId: sophie.id, actorRole: "customer", event: "order_created", note: "Order placed with cash on delivery.", createdAt: new Date(Date.now() - 10 * 24 * 3600 * 1000) },
+      { orderId: order1.id, actorId: sophie.id, actorRole: "customer", event: "payment_confirmed", note: "Cash collected on delivery.", createdAt: new Date(Date.now() - 10 * 24 * 3600 * 1000 + 120000) },
       { orderId: order1.id, actorId: null, actorRole: "seller", event: "order_shipped", note: "Dispatched with Nepal Express (Tracking: NEX-987654).", createdAt: new Date(Date.now() - 7 * 24 * 3600 * 1000) },
       { orderId: order1.id, actorId: null, actorRole: "carrier", event: "order_delivered", note: "Delivered to recipient at Lazimpat Road.", createdAt: new Date(Date.now() - 4 * 24 * 3600 * 1000) },
     ],
     skipDuplicates: true,
   });
 
-  // ── ORDER 2: Processing & Paid via Khalti (Ethan Brooks) ───────────────────
+  // ── ORDER 2: Processing & Paid with cash on delivery (Ethan Brooks) ───────────────────
   const o2Price = getEffPrice(pBha) * 2;
   const order2 = await prisma.order.upsert({
     where: { orderNumber: "LUC-100002-PROCESSING" },
@@ -132,10 +132,10 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       orderNumber: "LUC-100002-PROCESSING",
       customerId: ethan.id,
       status: "PROCESSING",
-      paymentProvider: "khalti",
+      paymentProvider: "cod",
       paymentStatus: "PAID",
-      paymentRef: "khalti_pidx_demo_002",
-      paymentTxnId: "TXN-KHL-992104",
+      paymentRef: null,
+      paymentTxnId: null,
       subtotal: o2Price,
       totalAmount: o2Price,
       currency: "NPR",
@@ -163,7 +163,7 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
 
   await prisma.orderEvent.createMany({
     data: [
-      { orderId: order2.id, actorId: ethan.id, actorRole: "customer", event: "order_created", note: "Order placed via Khalti.", createdAt: new Date(Date.now() - 1 * 24 * 3600 * 1000) },
+      { orderId: order2.id, actorId: ethan.id, actorRole: "customer", event: "order_created", note: "Order placed with cash on delivery.", createdAt: new Date(Date.now() - 1 * 24 * 3600 * 1000) },
       { orderId: order2.id, actorId: ethan.id, actorRole: "customer", event: "payment_confirmed", note: "Payment verified successfully.", createdAt: new Date(Date.now() - 1 * 24 * 3600 * 1000 + 60000) },
       { orderId: order2.id, actorId: null, actorRole: "seller", event: "order_confirmed", note: "Seller confirmed order and began laboratory packaging.", createdAt: new Date(Date.now() - 20 * 3600 * 1000) },
     ],
@@ -179,10 +179,10 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       orderNumber: "LUC-100003-SHIPPED",
       customerId: luna.id,
       status: "SHIPPED",
-      paymentProvider: "khalti",
+      paymentProvider: "cod",
       paymentStatus: "PAID",
-      paymentRef: "khalti_pidx_demo_003",
-      paymentTxnId: "TXN-KHL-441890",
+      paymentRef: null,
+      paymentTxnId: null,
       subtotal: o3Price,
       totalAmount: o3Price,
       currency: "NPR",
@@ -222,8 +222,8 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
 
   await prisma.orderEvent.createMany({
     data: [
-      { orderId: order3.id, actorId: luna.id, actorRole: "customer", event: "order_created", note: "Order placed via Khalti.", createdAt: new Date(Date.now() - 3 * 24 * 3600 * 1000) },
-      { orderId: order3.id, actorId: luna.id, actorRole: "customer", event: "payment_confirmed", note: "Khalti payment confirmed.", createdAt: new Date(Date.now() - 3 * 24 * 3600 * 1000 + 45000) },
+      { orderId: order3.id, actorId: luna.id, actorRole: "customer", event: "order_created", note: "Order placed with cash on delivery.", createdAt: new Date(Date.now() - 3 * 24 * 3600 * 1000) },
+      { orderId: order3.id, actorId: luna.id, actorRole: "customer", event: "payment_confirmed", note: "Cash collected on delivery.", createdAt: new Date(Date.now() - 3 * 24 * 3600 * 1000 + 45000) },
       { orderId: order3.id, actorId: null, actorRole: "seller", event: "order_shipped", note: "Handed over to Aramex Nepal. In transit to Bhaktapur hub.", createdAt: new Date(Date.now() - 1 * 24 * 3600 * 1000) },
     ],
     skipDuplicates: true,
@@ -246,7 +246,6 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       shippingAddress: "Main Road, Ward 2, Biratnagar, Morang, Koshi, Nepal",
       contactPhone: noah.phone || "+977-9800000004",
       notes: "Cash on delivery - please call before arrival.",
-      reservationExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
       createdAt: new Date(Date.now() - 30 * 60 * 1000),
       items: {
         create: [
@@ -379,10 +378,10 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       orderNumber: "LUC-100007-RETURN-REQUEST",
       customerId: sophie.id,
       status: "RETURN_REQUESTED",
-      paymentProvider: "khalti",
+      paymentProvider: "cod",
       paymentStatus: "PAID",
-      paymentRef: "khalti_pidx_demo_007",
-      paymentTxnId: "TXN-KHL-559012",
+      paymentRef: null,
+      paymentTxnId: null,
       subtotal: o7Price,
       totalAmount: o7Price,
       currency: "NPR",
@@ -417,7 +416,7 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
 
   await prisma.orderEvent.createMany({
     data: [
-      { orderId: order7.id, actorId: sophie.id, actorRole: "customer", event: "order_created", note: "Order placed via Khalti.", createdAt: new Date(Date.now() - 6 * 24 * 3600 * 1000) },
+      { orderId: order7.id, actorId: sophie.id, actorRole: "customer", event: "order_created", note: "Order placed with cash on delivery.", createdAt: new Date(Date.now() - 6 * 24 * 3600 * 1000) },
       { orderId: order7.id, actorId: null, actorRole: "carrier", event: "order_delivered", note: "Delivered to customer.", createdAt: new Date(Date.now() - 3 * 24 * 3600 * 1000) },
       { orderId: order7.id, actorId: sophie.id, actorRole: "customer", event: "request_return", note: "Buyer requested return due to ingredient sensitivity.", createdAt: new Date(Date.now() - 1 * 24 * 3600 * 1000) },
     ],
@@ -433,10 +432,10 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       orderNumber: "LUC-100008-REFUNDED",
       customerId: ethan.id,
       status: "REFUNDED",
-      paymentProvider: "khalti",
+      paymentProvider: "cod",
       paymentStatus: "REFUNDED",
-      paymentRef: "khalti_pidx_demo_008",
-      paymentTxnId: "TXN-KHL-119283",
+      paymentRef: null,
+      paymentTxnId: null,
       subtotal: o8Price,
       totalAmount: o8Price,
       currency: "NPR",
@@ -452,7 +451,7 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       refundRequestedAt: new Date(Date.now() - 8 * 24 * 3600 * 1000),
       refundedAt: new Date(Date.now() - 6 * 24 * 3600 * 1000),
       refundAmount: o8Price,
-      refundReason: "Full refund processed to original Khalti wallet (Ref: RFND-88310).",
+      refundReason: "Full cash refund processed.",
       createdAt: new Date(Date.now() - 14 * 24 * 3600 * 1000),
       items: {
         create: [
@@ -473,11 +472,11 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
 
   await prisma.orderEvent.createMany({
     data: [
-      { orderId: order8.id, actorId: ethan.id, actorRole: "customer", event: "order_created", note: "Order placed via Khalti.", createdAt: new Date(Date.now() - 14 * 24 * 3600 * 1000) },
+      { orderId: order8.id, actorId: ethan.id, actorRole: "customer", event: "order_created", note: "Order placed with cash on delivery.", createdAt: new Date(Date.now() - 14 * 24 * 3600 * 1000) },
       { orderId: order8.id, actorId: null, actorRole: "carrier", event: "order_delivered", note: "Delivered to buyer.", createdAt: new Date(Date.now() - 10 * 24 * 3600 * 1000) },
       { orderId: order8.id, actorId: ethan.id, actorRole: "customer", event: "request_return", note: "Requested return for defective packaging.", createdAt: new Date(Date.now() - 8 * 24 * 3600 * 1000) },
       { orderId: order8.id, actorId: null, actorRole: "seller", event: "approve_return", note: "Seller inspected returned unit and approved 100% refund.", createdAt: new Date(Date.now() - 7 * 24 * 3600 * 1000) },
-      { orderId: order8.id, actorId: null, actorRole: "admin", event: "refund_completed", note: "Khalti gateway refund processed (Ref: RFND-88310).", createdAt: new Date(Date.now() - 6 * 24 * 3600 * 1000) },
+      { orderId: order8.id, actorId: null, actorRole: "admin", event: "refund_completed", note: "Cash refund processed.", createdAt: new Date(Date.now() - 6 * 24 * 3600 * 1000) },
     ],
     skipDuplicates: true,
   });
@@ -491,15 +490,14 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       orderNumber: "LUC-100009-ACTIVE-RESERVED",
       customerId: noah.id,
       status: "PENDING",
-      paymentProvider: "khalti",
+      paymentProvider: "cod",
       paymentStatus: "UNPAID",
       subtotal: o9Price,
       totalAmount: o9Price,
       currency: "NPR",
       shippingAddress: "Boudha Stupa Gate, Kathmandu, Bagmati, Nepal",
       contactPhone: noah.phone || "+977-9800000004",
-      notes: "Stock hold active. Payment pending customer redirection in Khalti.",
-      reservationExpiresAt: new Date(Date.now() + 25 * 60 * 1000), // 25 minutes left
+      notes: "COD order awaiting seller confirmation.",
       createdAt: new Date(Date.now() - 5 * 60 * 1000), // 5 minutes ago
       items: {
         create: [
@@ -525,7 +523,7 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
         actorId: noah.id,
         actorRole: "customer",
         event: "order_created",
-        note: "Checkout session created. Product inventory reserved for 30 minutes pending Khalti payment.",
+        note: "COD order created. Awaiting seller confirmation.",
         createdAt: new Date(Date.now() - 5 * 60 * 1000),
       },
     ],
@@ -545,10 +543,10 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
       orderNumber: "LUC-100010-MULTI-SELLER-DELIVERED",
       customerId: aarav.id,
       status: "DELIVERED",
-      paymentProvider: "khalti",
+      paymentProvider: "cod",
       paymentStatus: "PAID",
-      paymentRef: "khalti_pidx_demo_010",
-      paymentTxnId: "TXN-KHL-992384",
+      paymentRef: null,
+      paymentTxnId: null,
       subtotal: o10Total,
       totalAmount: o10Total,
       currency: "NPR",
@@ -598,8 +596,8 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
 
   await prisma.orderEvent.createMany({
     data: [
-      { orderId: order10.id, actorId: aarav.id, actorRole: "customer", event: "order_created", note: "Multi-brand routine order placed via Khalti.", createdAt: new Date(Date.now() - 12 * 24 * 3600 * 1000) },
-      { orderId: order10.id, actorId: aarav.id, actorRole: "customer", event: "payment_confirmed", note: "Khalti payment confirmed (Ref: TXN-KHL-992384).", createdAt: new Date(Date.now() - 12 * 24 * 3600 * 1000 + 45000) },
+      { orderId: order10.id, actorId: aarav.id, actorRole: "customer", event: "order_created", note: "Multi-brand routine order placed with cash on delivery.", createdAt: new Date(Date.now() - 12 * 24 * 3600 * 1000) },
+      { orderId: order10.id, actorId: aarav.id, actorRole: "customer", event: "payment_confirmed", note: "Cash collected on delivery.", createdAt: new Date(Date.now() - 12 * 24 * 3600 * 1000 + 45000) },
       { orderId: order10.id, actorId: null, actorRole: "seller", event: "order_shipped", note: "Consolidated package dispatched with Nepal Express.", createdAt: new Date(Date.now() - 8 * 24 * 3600 * 1000) },
       { orderId: order10.id, actorId: null, actorRole: "carrier", event: "order_delivered", note: "Delivered to buyer at Thamel Marg.", createdAt: new Date(Date.now() - 5 * 24 * 3600 * 1000) },
     ],
@@ -782,7 +780,56 @@ export async function seedOrdersAndReviews(prisma: PrismaClient) {
   }
   console.log(`  ✓ Seeded ${recentViews.length} recently viewed items`);
 
-  // ── 6. ADMINISTRATIVE AUDIT LOGS ──────────────────────────────────────────
+  // ── 6. PER-SELLER FULFILMENTS ─────────────────────────────────────────────
+  console.log("🚚 Seeding seller fulfilments...");
+  const allOrders = await prisma.order.findMany({
+    include: {
+      items: { include: { product: { select: { sellerId: true } } } },
+      fulfillments: true,
+    },
+  });
+
+  let fulfillmentCount = 0;
+  for (const order of allOrders) {
+    if (order.fulfillments.length > 0) continue;
+    const sellerIds = Array.from(new Set(order.items.map((item) => item.product.sellerId)));
+    const mappedStatus =
+      order.status === "RETURN_REQUESTED" ||
+      order.status === "RETURNED" ||
+      order.status === "REFUNDED"
+        ? "DELIVERED"
+        : order.status === "CONFIRMED" ||
+            order.status === "PROCESSING" ||
+            order.status === "SHIPPED" ||
+            order.status === "DELIVERED" ||
+            order.status === "CANCELLED"
+          ? order.status
+          : "PENDING";
+
+    for (const sellerId of sellerIds) {
+      await prisma.orderFulfillment.create({
+        data: {
+          orderId: order.id,
+          sellerId,
+          status: mappedStatus,
+          trackingNumber: sellerIds.length === 1 ? order.trackingNumber : null,
+          carrier: sellerIds.length === 1 ? order.carrier : null,
+          shippedAt: order.shippedAt,
+          deliveredAt: order.deliveredAt,
+          cancelledAt: order.cancelledAt,
+          cancelReason: order.cancelReason,
+          cashCollectedAt:
+            order.paymentProvider === "cod" && order.paymentStatus === "PAID"
+              ? order.paidAt ?? order.deliveredAt ?? order.createdAt
+              : null,
+        },
+      });
+      fulfillmentCount++;
+    }
+  }
+  console.log(`  ✓ Seeded ${fulfillmentCount} seller fulfilments\n`);
+
+  // ── 7. ADMINISTRATIVE AUDIT LOGS ──────────────────────────────────────────
   console.log("🛡️ Seeding administrative audit logs...");
 
   if (admin) {
