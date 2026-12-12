@@ -2,21 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { getClientIp, rateLimit } from "@/lib/rate-limit";
+import { hasVerifiedPurchase } from "@/lib/purchase";
 
 type RouteParams = { params: Promise<{ slug: string }> };
-
-async function hasVerifiedPurchase(userId: string, productId: string) {
-  const order = await prisma.order.findFirst({
-    where: {
-      customerId: userId,
-      paymentStatus: "PAID",
-      status: { notIn: ["CANCELLED", "REFUNDED"] },
-      items: { some: { productId } },
-    },
-    select: { id: true },
-  });
-  return Boolean(order);
-}
 
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {

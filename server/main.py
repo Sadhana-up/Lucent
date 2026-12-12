@@ -1,15 +1,21 @@
 from __future__ import annotations
 from system_instruction import INSTRUCTION
+import asyncio
 import base64
 import json
 import logging
 import os
 import pathlib
+import sys
 import time
 import warnings
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Optional
+
+# psycopg's async mode cannot run on uvicorn's default ProactorEventLoop on Windows.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, HTTPException, Query
@@ -80,35 +86,44 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+APP_ENV = os.getenv("APP_ENV", "production").lower()
+DEBUG_LOGS = os.getenv("ADK_DEBUG_LOGS", "").lower() in {"1", "true", "yes"}
+
+
 def _verify_api_key(request: Request) -> None:
     """Reject requests without a valid INTERNAL_API_KEY header."""
     if not INTERNAL_API_KEY:
-        return  # key auth disabled when env var is unset
+        if APP_ENV == "production":
+            raise HTTPException(
+                status_code=503,
+                detail="Chat service is misconfigured: INTERNAL_API_KEY is required.",
+            )
+        return
     provided = request.headers.get("x-api-key", "")
     if provided != INTERNAL_API_KEY:
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 # ---------------------------------------------------------------------------
-# Logging (same debug-log-to-file setup as the CLI version)
+# Logging: never persist prompts, images or model responses by default.
+# Set ADK_DEBUG_LOGS=1 for local debugging only.
 # ---------------------------------------------------------------------------
-adk_log_handler = logging.FileHandler("adk_debug.log", encoding="utf-8")
-adk_log_handler.setFormatter(
-    logging.Formatter("%(asctime)s - %(levelname)s - %(name)s -\n%(message)s")
-)
-_adk_log = logging.getLogger("google_adk")
-_adk_log.setLevel(logging.DEBUG)
-_adk_log.addHandler(adk_log_handler)
-_adk_log.propagate = False
-
-
-class _LLMBlockOnly(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        msg = record.getMessage()
-        return msg.startswith("LLM Request") or msg.startswith("LLM Response")
-
-
-_adk_log.addFilter(_LLMBlockOnly())
 logging.basicConfig(level=logging.WARNING)
+if DEBUG_LOGS:
+    adk_log_handler = logging.FileHandler("adk_debug.log", encoding="utf-8")
+    adk_log_handler.setFormatter(
+        logging.Formatter("%(asctime)s - %(levelname)s - %(name)s -\n%(message)s")
+    )
+    _adk_log = logging.getLogger("google_adk")
+    _adk_log.setLevel(logging.DEBUG)
+    _adk_log.addHandler(adk_log_handler)
+    _adk_log.propagate = False
+
+    class _LLMBlockOnly(logging.Filter):
+        def filter(self, record: logging.LogRecord) -> bool:
+            msg = record.getMessage()
+            return msg.startswith("LLM Request") or msg.startswith("LLM Response")
+
+    _adk_log.addFilter(_LLMBlockOnly())
 
 # Track which sessions have pending images (in-memory for this demo)
 _pending_images: dict[str, list[str]] = {}
@@ -285,15 +300,21 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Chat Backend", lifespan=lifespan)
 
-# CORS is wide open here because this service is only ever called
-# server-to-server by the Next.js route.ts proxy, never directly from the
-# browser. Tighten allow_origins if you ever expose it publicly.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# This service is called server-to-server by the Next.js proxy. CORS is
+# disabled by default; only add explicit origins if direct browser access is
+# ever intentionally exposed.
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOW_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_methods=["POST", "GET", "DELETE"],
+        allow_headers=["Content-Type", "X-API-Key"],
+    )
 
 
 class ImageData(BaseModel):
@@ -306,6 +327,44 @@ class ChatRequest(BaseModel):
     user_id: Optional[str] = None
     message: str
     images: Optional[list[ImageData]] = None  # up to 3 images
+
+
+MAX_CHAT_IMAGES = 3
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+def _image_matches_mime(data: bytes, mime: str) -> bool:
+    if mime == "image/jpeg":
+        return len(data) >= 3 and data[:3] == b"\xff\xd8\xff"
+    if mime == "image/png":
+        return len(data) >= 8 and data[:8] == b"\x89PNG\r\n\x1a\n"
+    if mime == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
+
+
+def _validated_images(images: Optional[list[ImageData]]) -> list[tuple[str, bytes]]:
+    """Decode and validate attachments before they touch the model/artifacts."""
+    if not images:
+        return []
+    if len(images) > MAX_CHAT_IMAGES:
+        raise HTTPException(status_code=400, detail=f"A maximum of {MAX_CHAT_IMAGES} images is allowed.")
+    validated: list[tuple[str, bytes]] = []
+    for image in images:
+        mime = image.mime_type.lower()
+        if mime not in ALLOWED_IMAGE_TYPES:
+            raise HTTPException(status_code=400, detail="Only JPEG, PNG and WebP images are supported.")
+        try:
+            data = base64.b64decode(image.data, validate=True)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid image encoding.") from exc
+        if not data or len(data) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=400, detail="Each image must be 5 MB or smaller.")
+        if not _image_matches_mime(data, mime):
+            raise HTTPException(status_code=400, detail="An attached file is not a valid image.")
+        validated.append((mime, data))
+    return validated
 
 
 def sse(event: dict) -> str:
@@ -330,36 +389,30 @@ async def stream_reply(
     user_id: str,
     session_id: str,
     message: str,
-    images: Optional[list[ImageData]] = None,
+    images: Optional[list[tuple[str, bytes]]] = None,
 ) -> AsyncIterator[str]:
     # First frame tells the client which session it's now attached to, so it
     # can reuse it on the next turn instead of starting a fresh conversation.
     yield sse({"type": "session", "session_id": session_id})
 
-    # If there are images, save them as artifacts before building the message.
-    # The before_model_callback will load them and inject into the LLM request.
+    # Validated images are saved as private artifacts and injected by the
+    # before_model_callback. They are deleted when the session is deleted.
     if images:
-        print(f"[stream_reply] Received {len(images)} image(s), saving as artifacts")
+        extensions = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
         filenames = []
-        for idx, img in enumerate(images):
-            filename = f"session_{session_id}_image_{idx}.png"
-            image_bytes = base64.b64decode(img.data)
-            artifact = types.Part.from_bytes(data=image_bytes, mime_type=img.mime_type)
-            version = await runner.artifact_service.save_artifact(
+        for idx, (mime, image_bytes) in enumerate(images):
+            filename = f"session_{session_id}_image_{idx}.{extensions.get(mime, 'bin')}"
+            artifact = types.Part.from_bytes(data=image_bytes, mime_type=mime)
+            await runner.artifact_service.save_artifact(
                 app_name=APP_NAME,
                 user_id=user_id,
                 filename=filename,
                 artifact=artifact,
                 session_id=session_id,
             )
-            print(f"[stream_reply] Saved artifact: {filename} (version={version})")
             filenames.append(filename)
 
-        # Store filenames in pending images dict for the callback
         _pending_images[session_id] = filenames
-        print(f"[stream_reply] Updated pending images for session {session_id}: {filenames}")
-    else:
-        print("[stream_reply] No images in request")
 
     content = types.Content(role="user", parts=[types.Part.from_text(text=message)])
 
@@ -403,8 +456,8 @@ async def stream_reply(
                     "text": part.text,
                 })
     except Exception as exc:  # surfaced as an inline error bubble in the UI
-        print(f"[stream_reply] Error: {exc}")
-        yield sse({"type": "error", "text": str(exc)})
+        print(f"[stream_reply] Error type: {type(exc).__name__}")
+        yield sse({"type": "error", "text": "The assistant could not complete that request. Please try again."})
     finally:
         yield sse({"type": "done"})
 
@@ -414,10 +467,20 @@ async def chat_stream(req: ChatRequest, request: Request):
     # 1. Verify internal API key
     _verify_api_key(request)
 
-    # 2. Rate limit per client IP
-    ip = _client_ip(request)
-    if not _limiter.is_allowed(ip, RATE_LIMIT_WINDOW, RATE_LIMIT_MAX):
-        retry = _limiter.retry_after(ip, RATE_LIMIT_WINDOW)
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="Message is required.")
+    if len(req.message) > 8000:
+        raise HTTPException(status_code=400, detail="Message is too long.")
+
+    user_id = req.user_id or (DEFAULT_USER_ID if APP_ENV != "production" else "")
+    if not user_id:
+        raise HTTPException(status_code=400, detail="Authenticated user id is required.")
+
+    # 2. Rate limit per authenticated user. Client IP is the Next.js proxy
+    # for server-to-server calls, so it is only a fallback.
+    rate_key = f"user:{user_id}" if req.user_id else _client_ip(request)
+    if not _limiter.is_allowed(rate_key, RATE_LIMIT_WINDOW, RATE_LIMIT_MAX):
+        retry = _limiter.retry_after(rate_key, RATE_LIMIT_WINDOW)
         return JSONResponse(
             status_code=429,
             content={"error": "Rate limit exceeded. Try again later."},
@@ -428,26 +491,30 @@ async def chat_stream(req: ChatRequest, request: Request):
             },
         )
 
-    print(f"[chat_stream] Request: user_id={req.user_id}, session_id={req.session_id}, message={req.message[:80]}, images={len(req.images) if req.images else 0}")
-    user_id = req.user_id or DEFAULT_USER_ID
+    validated_images = _validated_images(req.images)
     session_id = req.session_id
+    if session_id:
+        existing = await runner.session_service.get_session(
+            app_name=APP_NAME, user_id=user_id, session_id=session_id
+        )
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
     if not session_id:
         try:
             session = await runner.session_service.create_session(
                 app_name=APP_NAME, user_id=user_id, state={"title": _derive_title(req.message)}
             )
         except Exception as exc:
-            print(f"[chat_stream] Failed to create session: {exc}")
+            print(f"[chat_stream] Failed to create session: {type(exc).__name__}")
             return JSONResponse(
                 status_code=500,
-                content={"error": f"Failed to create chat session: {exc}"},
+                content={"error": "Failed to create chat session."},
             )
         session_id = session.id
-        print(f"[chat_stream] Created new session: {session_id}")
 
-    remaining = _limiter.remaining(ip, RATE_LIMIT_WINDOW, RATE_LIMIT_MAX)
+    remaining = _limiter.remaining(rate_key, RATE_LIMIT_WINDOW, RATE_LIMIT_MAX)
     return StreamingResponse(
-        stream_reply(user_id, session_id, req.message, req.images),
+        stream_reply(user_id, session_id, req.message, validated_images),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",
@@ -559,6 +626,24 @@ async def get_session_history(
     }
 
 
+async def _delete_session_artifacts(user_id: str, session_id: str) -> None:
+    """Remove retained face/product photos for one conversation."""
+    try:
+        filenames = await runner.artifact_service.list_artifact_keys(
+            app_name=APP_NAME, user_id=user_id, session_id=session_id
+        )
+        for filename in filenames:
+            if filename.startswith(f"session_{session_id}_image_"):
+                await runner.artifact_service.delete_artifact(
+                    app_name=APP_NAME,
+                    user_id=user_id,
+                    filename=filename,
+                    session_id=session_id,
+                )
+    finally:
+        _pending_images.pop(session_id, None)
+
+
 @app.delete("/sessions/{session_id}")
 async def delete_session_history(
     session_id: str,
@@ -566,10 +651,30 @@ async def delete_session_history(
     user_id: str = Query(default=DEFAULT_USER_ID),
 ):
     _verify_api_key(request)
+    await _delete_session_artifacts(user_id, session_id)
     await session_service.delete_session(
         app_name=APP_NAME, user_id=user_id, session_id=session_id
     )
     return {"ok": True}
+
+
+@app.delete("/chat/users/{user_id}")
+async def delete_user_chat_history(user_id: str, request: Request):
+    """Account-deletion cleanup: remove every conversation and photo for a user."""
+    _verify_api_key(request)
+    response = await session_service.list_sessions(
+        app_name=APP_NAME, user_id=user_id
+    )
+    deleted = 0
+    for session in response.sessions:
+        # Artifacts first: if this fails, the session remains listed and the
+        # outbox retry can find it again.
+        await _delete_session_artifacts(user_id, session.id)
+        await session_service.delete_session(
+            app_name=APP_NAME, user_id=user_id, session_id=session.id
+        )
+        deleted += 1
+    return {"deletedSessions": deleted}
 
 
 @app.get("/health")
@@ -580,4 +685,4 @@ async def health():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8000, log_level="info")
+    uvicorn.run(app, host="0.0.0.0", port=8000, loop="none", log_level="info")

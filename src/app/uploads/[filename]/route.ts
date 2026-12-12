@@ -1,38 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
-import path from "path";
 import fs from "fs/promises";
+import { resolveUploadPath } from "@/lib/uploads";
 
 export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ filename: string }> }
+  _request: NextRequest,
+  { params }: { params: Promise<{ filename: string }> },
 ) {
   try {
     const { filename } = await params;
-    
-    // Security check: prevent directory traversal attacks
-    const sanitizedFilename = path.basename(filename);
-    const uploadsDir = path.join(process.cwd(), "uploads");
-    const filePath = path.join(uploadsDir, sanitizedFilename);
+    const resolved = resolveUploadPath(filename);
+    if (!resolved) {
+      return NextResponse.json({ error: "Image not found" }, { status: 404 });
+    }
 
-    // Verify file exists
+    let fileBuffer: Buffer;
     try {
-      await fs.access(filePath);
+      fileBuffer = await fs.readFile(resolved.filePath);
     } catch {
       return NextResponse.json({ error: "Image not found" }, { status: 404 });
     }
 
-    const fileBuffer = await fs.readFile(filePath);
-    
-    // Determine mime type
-    let contentType = "image/jpeg";
-    if (sanitizedFilename.endsWith(".png")) contentType = "image/png";
-    if (sanitizedFilename.endsWith(".webp")) contentType = "image/webp";
-    if (sanitizedFilename.endsWith(".svg")) contentType = "image/svg+xml";
-    if (sanitizedFilename.endsWith(".gif")) contentType = "image/gif";
-
-    return new NextResponse(fileBuffer, {
+    return new NextResponse(new Uint8Array(fileBuffer), {
       headers: {
-        "Content-Type": contentType,
+        "Content-Type": resolved.contentType,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": `inline; filename="${filename}"`,
+        // Uploaded media must never be able to execute in the app origin.
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Cross-Origin-Resource-Policy": "same-site",
         "Cache-Control": "public, max-age=31536000, immutable",
       },
     });

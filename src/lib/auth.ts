@@ -15,9 +15,14 @@ function getEnv(name: string, required = true): string | undefined {
   return undefined;
 }
 
-const baseURL = getEnv("BETTER_AUTH_URL") as string;
+// `next build` evaluates route modules before runtime secrets exist. Only in
+// that explicit build phase do we fall back to non-secret placeholders; a real
+// server start still fails fast if configuration is missing.
+const isBuildPhase = process.env.LUCENT_BUILD === "1";
+const baseURL = (getEnv("BETTER_AUTH_URL", !isBuildPhase) ?? "http://localhost:3000");
 const appURL = getEnv("NEXT_PUBLIC_APP_URL", false) ?? baseURL;
-const secret = getEnv("BETTER_AUTH_SECRET") as string;
+const secret = (getEnv("BETTER_AUTH_SECRET", !isBuildPhase) ??
+  "build-phase-placeholder-not-a-real-secret-000000");
 const appName = getEnv("APP_NAME", false) ?? "SkincareApp";
 
 const googleClientId = getEnv("GOOGLE_CLIENT_ID", false);
@@ -94,6 +99,9 @@ export const auth = betterAuth({
     max: 20,
     storage: "database",  // persistent across restarts, no Redis needed
     customRules: {
+      // Session reads are per-IP (all tabs/profiles on one machine share an IP),
+      // so the global 20/min bucket locks normal users out.
+      "/get-session": { window: 60, max: 120 },
       "/sign-in/email": { window: 60, max: 5 },
       "/sign-up/email": { window: 60, max: 3 },
       "/request-password-reset": { window: 60, max: 3 },
@@ -101,7 +109,6 @@ export const auth = betterAuth({
       "/email-otp/verify-email": { window: 10, max: 5 },
       "/email-otp/request-password-reset": { window: 60, max: 3 },
       "/change-password": { window: 60, max: 5 },
-      "/delete-user": { window: 60, max: 2 },
     },
   },
 
@@ -134,8 +141,12 @@ export const auth = betterAuth({
 
   // ── User Config ────────────────────────────────────────────
   user: {
+    // Lucent uses DELETE /api/account instead. Better Auth's built-in handler
+    // hard-deletes the user row, which is blocked by retained order history.
+    // The custom endpoint still uses auth.api.verifyPassword and the fresh
+    // session rule for identity confirmation.
     deleteUser: {
-      enabled: true,
+      enabled: false,
     },
     additionalFields: {
       role: {

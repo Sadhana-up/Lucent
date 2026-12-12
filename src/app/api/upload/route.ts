@@ -1,64 +1,60 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import path from "path";
-import fs from "fs/promises";
+import { rateLimitDb } from "@/lib/rate-limit-db";
+import {
+  MAX_UPLOAD_FILES,
+  UploadValidationError,
+  storeImage,
+} from "@/lib/uploads";
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await auth.api.getSession({
-      headers: request.headers,
-    });
-
-    if (!session) {
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session?.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const formData = await request.formData();
-    const files = formData.getAll("file") as unknown as File[];
+    const limited = await rateLimitDb(`uploads:${session.user.id}`, {
+      windowMs: 60_000,
+      max: 30,
+    });
+    if (!limited.allowed) {
+      return NextResponse.json(
+        { error: "Too many uploads. Please wait and try again." },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(Math.max(1, Math.ceil(limited.retryAfterMs / 1000))),
+          },
+        },
+      );
+    }
 
-    if (!files || files.length === 0) {
+    const formData = await request.formData();
+    const files = formData.getAll("file").filter((value): value is File => value instanceof File);
+
+    if (files.length === 0) {
       return NextResponse.json({ error: "No files provided" }, { status: 400 });
     }
-
-    const uploadsDir = path.join(process.cwd(), "uploads");
-    
-    // Ensure uploads directory exists
-    try {
-      await fs.access(uploadsDir);
-    } catch {
-      await fs.mkdir(uploadsDir, { recursive: true });
+    if (files.length > MAX_UPLOAD_FILES) {
+      return NextResponse.json(
+        { error: `A maximum of ${MAX_UPLOAD_FILES} images can be uploaded at once.` },
+        { status: 400 },
+      );
     }
 
-    const uploadedUrls: string[] = [];
-
+    const urls: string[] = [];
     for (const file of files) {
-      if (!file.type.startsWith("image/")) {
-        continue;
-      }
-
-      const bytes = await file.arrayBuffer();
-      const buffer = Buffer.from(bytes);
-
-      // Generate clean unique filename
-      const ext = path.extname(file.name) || ".png";
-      const cleanName = path
-        .basename(file.name, ext)
-        .replace(/[^a-zA-Z0-9]/g, "-")
-        .toLowerCase();
-      const uniqueFilename = `${Date.now()}-${cleanName}${ext}`;
-
-      const filePath = path.join(uploadsDir, uniqueFilename);
-      await fs.writeFile(filePath, buffer);
-
-      uploadedUrls.push(`/uploads/${uniqueFilename}`);
+      const buffer = Buffer.from(await file.arrayBuffer());
+      urls.push(await storeImage(buffer));
     }
 
-    if (uploadedUrls.length === 0) {
-      return NextResponse.json({ error: "No valid image files processed" }, { status: 400 });
-    }
-
-    return NextResponse.json({ urls: uploadedUrls });
+    // `url` is kept for the mobile client's single-image callers.
+    return NextResponse.json({ urls, url: urls[0] });
   } catch (error) {
+    if (error instanceof UploadValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("Upload error:", error);
     return NextResponse.json({ error: "Failed to upload image" }, { status: 500 });
   }

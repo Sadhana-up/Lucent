@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
     const reviews = await prisma.review.findMany({
       where: { productId },
       include: {
-        user: { select: { id: true, name: true, image: true } },
+        user: { select: { name: true, image: true } },
       },
       orderBy: { createdAt: "desc" },
     });

@@ -28,8 +28,13 @@ export async function GET(request: NextRequest, { params }: Params) {
         images: { orderBy: { sortOrder: "asc" } },
         category: true,
         seller: {
-          include: {
-            user: { select: { name: true, email: true } },
+          select: {
+            id: true,
+            storeName: true,
+            storeSlug: true,
+            logo: true,
+            bio: true,
+            isVerified: true,
           },
         },
         reviews: {

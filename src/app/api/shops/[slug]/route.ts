@@ -12,7 +12,7 @@ export async function GET(
       where: { storeSlug: slug },
       include: {
         user: {
-          select: { name: true, image: true, email: true },
+          select: { name: true, image: true },
         },
         products: {
           where: { status: "ACTIVE" },
