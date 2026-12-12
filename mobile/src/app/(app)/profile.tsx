@@ -114,7 +114,9 @@ export default function ProfileScreen() {
     try {
       const res = await api.updateProfile({
         name: name.trim(),
-        image: image || undefined,
+        // Only send images produced by the validated upload endpoint; legacy
+        // seed/external URLs are read-only.
+        image: image.startsWith("/uploads/") ? image : undefined,
         skinType: skinType || undefined,
         skinConcerns: selectedConcerns.join(', '),
         onboardingCompleted: true,
@@ -222,6 +224,14 @@ export default function ProfileScreen() {
         <Pressable style={[s.saveBtn, saving && { opacity: 0.7 }]} disabled={saving} onPress={handleSave}>
           {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.saveBtnText}>Save Profile</Text>}
         </Pressable>
+
+        <Pressable
+          style={s.deleteLink}
+          onPress={() => router.push('/(app)/delete-account' as any)}
+        >
+          <Feather name="trash-2" size={14} color={C.danger} />
+          <Text style={s.deleteLinkText}>Delete account</Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -271,4 +281,9 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', marginTop: 28,
   },
   saveBtnText: { color: '#FFFFFF', fontFamily: F.sans, fontSize: 14.5, fontWeight: '600' },
+  deleteLink: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    marginTop: 22, paddingVertical: 10,
+  },
+  deleteLinkText: { fontFamily: F.sans, fontSize: 13, color: C.danger },
 });

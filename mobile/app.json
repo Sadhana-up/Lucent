@@ -41,7 +41,9 @@
         "expo-build-properties",
         {
           "android": {
-            "buildArchs": ["arm64-v8a"],
+            "buildArchs": [
+              "arm64-v8a"
+            ],
             "usesCleartextTraffic": true
           }
         }
@@ -62,7 +64,8 @@
           "cameraPermission": "Lucent needs access to your camera so you can take a photo for the AI skin advisor.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "router": {

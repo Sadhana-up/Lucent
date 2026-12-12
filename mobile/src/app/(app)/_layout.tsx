@@ -50,6 +50,8 @@ export default function AppLayout() {
         <Stack.Screen name="home" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="profile" options={{ headerShown: false }} />
+        <Stack.Screen name="notifications" options={{ headerShown: false }} />
+        <Stack.Screen name="delete-account" options={{ headerShown: false }} />
         <Stack.Screen name="wishlist" options={{ headerShown: false }} />
         <Stack.Screen name="routine" options={{ headerShown: false }} />
         <Stack.Screen name="product/[slug]" options={{ headerShown: false }} />

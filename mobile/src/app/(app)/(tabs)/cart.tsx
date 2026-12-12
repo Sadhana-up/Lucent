@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -39,9 +38,10 @@ export default function CartScreen() {
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('98');
   const [notes, setNotes] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'khalti' | 'cod'>('cod');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  // Kept across network retries so a retried checkout cannot duplicate.
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   // Delivery map
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
@@ -204,36 +204,39 @@ export default function CartScreen() {
     }
 
     setLoading(true);
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = api.newIdempotencyKey();
+    }
+
     try {
       const payload = {
         items: items.map((i: CartItem) => ({ productId: i.productId, quantity: i.quantity })),
         shippingAddress: address.trim(),
         contactPhone: finalPhone,
         notes: notes.trim() || undefined,
-        paymentMethod,
+        paymentMethod: 'cod' as const,
         latitude: deliveryLocation.latitude,
         longitude: deliveryLocation.longitude,
       };
 
       void api.saveDeliveryLocation(deliveryLocation);
-      const res = await api.createOrder(payload);
+      const res = await api.createOrder(payload, idempotencyKeyRef.current);
 
       if (res.error) {
+        if (res.status === 409 && /idempotency/i.test(res.error)) {
+          idempotencyKeyRef.current = null;
+        }
         setErrorMessage(res.error);
         return;
       }
 
       if (res.data?.order) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        idempotencyKeyRef.current = null;
         const createdOrder = res.data.order;
+        // Server clears the persisted cart atomically; clear local UI state.
         clearCart();
         setCheckoutOpen(false);
-
-        // If Khalti payment URL is returned, open it in browser or redirect
-        if (res.data.paymentUrl) {
-          Linking.openURL(res.data.paymentUrl).catch(() => {});
-        }
-
         router.push(`/(app)/order/${createdOrder.id}` as any);
       }
     } catch (e: any) {
@@ -530,59 +533,21 @@ export default function CartScreen() {
                 onChangeText={setNotes}
               />
 
-              {/* Payment Method Selector */}
+              {/* Payment Method */}
               <Text style={[s.inputLabel, { marginTop: 16 }]}>PAYMENT METHOD</Text>
-              <View style={s.paymentOptions}>
-                <Pressable
-                  style={[s.payOption, paymentMethod === 'cod' && s.payOptionActive]}
-                  onPress={() => setPaymentMethod('cod')}
-                >
-                  <Feather
-                    name="truck"
-                    size={18}
-                    color={paymentMethod === 'cod' ? C.sage : C.ink2}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={[
-                        s.payOptionTitle,
-                        paymentMethod === 'cod' && s.payOptionTitleActive,
-                      ]}
-                    >
-                      Cash on Delivery
-                    </Text>
-                    <Text style={s.payOptionSub}>Pay upon parcel arrival</Text>
-                  </View>
-                  {paymentMethod === 'cod' && (
-                    <Feather name="check" size={16} color={C.sage} />
-                  )}
-                </Pressable>
-
-                <Pressable
-                  style={[s.payOption, paymentMethod === 'khalti' && s.payOptionActive]}
-                  onPress={() => setPaymentMethod('khalti')}
-                >
-                  <Feather
-                    name="credit-card"
-                    size={18}
-                    color={paymentMethod === 'khalti' ? C.sage : C.ink2}
-                  />
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={[
-                        s.payOptionTitle,
-                        paymentMethod === 'khalti' && s.payOptionTitleActive,
-                      ]}
-                    >
-                      Khalti Digital Wallet
-                    </Text>
-                    <Text style={s.payOptionSub}>Instant UPI / eBanking / Wallet</Text>
-                  </View>
-                  {paymentMethod === 'khalti' && (
-                    <Feather name="check" size={16} color={C.sage} />
-                  )}
-                </Pressable>
+              <View style={[s.payOption, s.payOptionActive]}>
+                <Feather name="truck" size={18} color={C.sage} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[s.payOptionTitle, s.payOptionTitleActive]}>
+                    Cash on Delivery
+                  </Text>
+                  <Text style={s.payOptionSub}>Pay in cash when your parcel arrives</Text>
+                </View>
+                <Feather name="check" size={16} color={C.sage} />
               </View>
+              <Text style={s.phoneHint}>
+                Online payment is not available during launch.
+              </Text>
 
               {errorMessage ? (
                 <View style={s.errorBox}>

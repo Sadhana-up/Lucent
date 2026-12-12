@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
@@ -43,6 +43,7 @@ export default function DashboardScreen() {
   const userRole = (user?.role || 'customer').toLowerCase();
 
   const [refreshing, setRefreshing] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [activeTab, setActiveTab] = useState<'customer' | 'seller' | 'admin'>(
     userRole === 'admin' ? 'admin' : userRole === 'seller' ? 'seller' : 'customer'
   );
@@ -136,6 +137,19 @@ export default function DashboardScreen() {
     void loadAllData();
   }, [loadAllData]);
 
+  const loadUnread = useCallback(async () => {
+    const res = await api.getNotifications({ limit: 1 });
+    if (res.data) setUnreadCount(res.data.unread ?? 0);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadUnread();
+      const interval = setInterval(loadUnread, 60_000);
+      return () => clearInterval(interval);
+    }, [loadUnread]),
+  );
+
   const sellerStats = useMemo(() => {
     const billable = sellerOrders.filter(
       (o) => o.paymentStatus === 'PAID' && o.status !== 'CANCELLED' && o.status !== 'REFUNDED',
@@ -225,11 +239,51 @@ export default function DashboardScreen() {
       }
       if (res.data) {
         setSellerOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus as SellerOrder['status'] } : o))
+          prev.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  status: (res.data?.status as SellerOrder['status']) ?? (nextStatus as SellerOrder['status']),
+                  paymentStatus: res.data?.paymentStatus ?? o.paymentStatus,
+                  canMarkCashCollected:
+                    res.data?.canMarkCashCollected ?? o.canMarkCashCollected,
+                }
+              : o,
+          )
         );
       }
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Failed to update order status.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleMarkCashCollected = async (orderId: string) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setActionLoading(true);
+    try {
+      const res = await api.updateSellerOrder(orderId, 'mark_cash_collected');
+      if (res.error) {
+        Alert.alert('Update Failed', res.error);
+        return;
+      }
+      if (res.data) {
+        setSellerOrders((prev) =>
+          prev.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  paymentStatus: res.data?.paymentStatus ?? o.paymentStatus,
+                  cashCollectedAt: res.data?.cashCollectedAt ?? o.cashCollectedAt,
+                  canMarkCashCollected: false,
+                }
+              : o,
+          )
+        );
+      }
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Failed to record cash collection.');
     } finally {
       setActionLoading(false);
     }
@@ -475,8 +529,23 @@ export default function DashboardScreen() {
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.topBar}>
         <Logo size={26} />
-        <View style={s.roleChip}>
-          <Text style={s.roleChipText}>{userRole.toUpperCase()}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Pressable
+            style={s.topActionBtn}
+            onPress={() => router.push('/(app)/notifications' as any)}
+            accessibilityLabel="Notifications"
+            hitSlop={8}
+          >
+            <Feather name="bell" size={17} color={C.ink} />
+            {unreadCount > 0 && (
+              <View style={s.topBadge}>
+                <Text style={s.topBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+              </View>
+            )}
+          </Pressable>
+          <View style={s.roleChip}>
+            <Text style={s.roleChipText}>{userRole.toUpperCase()}</Text>
+          </View>
         </View>
       </View>
 
@@ -848,6 +917,17 @@ export default function DashboardScreen() {
                           >
                             <Text style={s.detailsLinkText}>View details</Text>
                           </Pressable>
+
+                          {ord.canMarkCashCollected && (
+                            <Pressable
+                              style={s.advanceStatusBtn}
+                              disabled={actionLoading}
+                              onPress={() => handleMarkCashCollected(ord.id)}
+                            >
+                              <Text style={s.advanceStatusText}>Cash collected</Text>
+                              <Feather name="check" size={13} color="#FFFFFF" />
+                            </Pressable>
+                          )}
 
                           {nextLabel && (
                             <Pressable
@@ -1455,6 +1535,17 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 20, paddingVertical: 12,
   },
+  topActionBtn: {
+    width: 36, height: 36, borderRadius: 18, backgroundColor: '#FFFFFF',
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: '#ECE5DB',
+  },
+  topBadge: {
+    position: 'absolute', top: -3, right: -3, backgroundColor: C.danger,
+    borderRadius: 8, minWidth: 16, height: 16, alignItems: 'center',
+    justifyContent: 'center', paddingHorizontal: 3,
+  },
+  topBadgeText: { fontFamily: F.sans, fontSize: 9, fontWeight: '700', color: '#FFFFFF' },
   roleChip: {
     backgroundColor: '#EDF5EF', paddingHorizontal: 10, paddingVertical: 4,
     borderRadius: R.pill, borderWidth: 1, borderColor: '#D4E5D8',

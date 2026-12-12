@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { API_URL, authClient } from './auth-client';
 import type { DeliveryLocation, GeocodeResult } from './geo';
 import {
+  AppNotification,
   AuditEntry,
   Category,
   ChatHistoryMessage,
@@ -43,7 +44,7 @@ export function resolveImageUrl(url?: string | null): string {
 async function getAuthHeaders(): Promise<HeadersInit> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   try {
-    const cookie = authClient.getCookie();
+    const cookie = await authClient.getCookie();
     if (cookie) {
       headers['Cookie'] = cookie;
     }
@@ -58,7 +59,7 @@ async function getAuthHeaders(): Promise<HeadersInit> {
 export async function request<T>(
   endpoint: string,
   options: RequestInit = {}
-): Promise<{ data: T | null; error: string | null }> {
+): Promise<{ data: T | null; error: string | null; status: number | null }> {
   try {
     const url = endpoint.startsWith('http') ? endpoint : `${API_URL}${endpoint}`;
     const authHeaders = await getAuthHeaders();
@@ -76,13 +77,22 @@ export async function request<T>(
     const json = await res.json().catch(() => null);
 
     if (!res.ok) {
-      return { data: null, error: json?.error || `Request failed with status ${res.status}` };
+      return {
+        data: null,
+        error: json?.error || `Request failed with status ${res.status}`,
+        status: res.status,
+      };
     }
-    return { data: json as T, error: null };
+    return { data: json as T, error: null, status: res.status };
   } catch (err: any) {
     console.error(`API Error [${endpoint}]:`, err);
-    return { data: null, error: err?.message || 'Network request failed' };
+    return { data: null, error: err?.message || 'Network request failed', status: null };
   }
+}
+
+/** Unique enough for per-user checkout idempotency on device. */
+export function newIdempotencyKey(): string {
+  return `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
 // ─── Paginated-envelope normalisers ─────────────────────────────────────────
@@ -150,6 +160,48 @@ export const api = {
     return request<UserProfile>('/api/profile', {
       method: 'PATCH',
       body: JSON.stringify(data),
+    });
+  },
+
+  async deleteAccount(data: {
+    confirm: string;
+    confirmEmail: string;
+    password?: string;
+  }) {
+    return request<{ ok: boolean; ordersRetained: number }>('/api/account', {
+      method: 'DELETE',
+      body: JSON.stringify(data),
+    });
+  },
+
+  // ── Notifications ────────────────────────────────────────────────────────
+
+  async getNotifications(params?: { page?: number; limit?: number; unread?: boolean }) {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.unread) q.append('unread', 'true');
+    const query = q.toString();
+    return request<{
+      notifications: AppNotification[];
+      total: number;
+      unread: number;
+      page: number;
+      limit: number;
+    }>(`/api/notifications${query ? `?${query}` : ''}`);
+  },
+
+  async markNotificationRead(id: string, read = true) {
+    return request<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ read }),
+    });
+  },
+
+  async markAllNotificationsRead() {
+    return request<{ ok: boolean; updated: number }>('/api/notifications', {
+      method: 'PATCH',
+      body: JSON.stringify({ read: true }),
     });
   },
 
@@ -329,20 +381,29 @@ export const api = {
     return request<Order>(`/api/orders/${id}`);
   },
 
-  async createOrder(data: {
-    items: { productId: string; quantity: number }[];
-    shippingAddress: string;
-    contactPhone: string;
-    notes?: string;
-    paymentMethod?: 'cod' | 'khalti';
-    latitude?: number;
-    longitude?: number;
-  }) {
-    return request<{ order: Order; paymentUrl?: string; paymentMethod?: string; message?: string }>(
+  async createOrder(
+    data: {
+      items: { productId: string; quantity: number }[];
+      shippingAddress: string;
+      contactPhone: string;
+      notes?: string;
+      paymentMethod: 'cod';
+      latitude?: number;
+      longitude?: number;
+    },
+    idempotencyKey: string,
+  ) {
+    return request<{ order: Order; paymentMethod?: string; message?: string; replay?: boolean }>(
       '/api/orders',
-      { method: 'POST', body: JSON.stringify(data) }
+      {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify(data),
+      }
     );
   },
+
+  newIdempotencyKey,
 
   /** Search Nepal addresses via the server-side Nominatim proxy */
   async geocode(query: string) {

@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
@@ -49,6 +49,7 @@ export default function ShopCatalogueScreen() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   // Filters state
   const [search, setSearch] = useState('');
@@ -96,6 +97,19 @@ export default function ShopCatalogueScreen() {
     }, 250);
     return () => clearTimeout(timer);
   }, [loadData]);
+
+  const loadUnread = useCallback(async () => {
+    const res = await api.getNotifications({ limit: 1 });
+    if (res.data) setUnreadCount(res.data.unread ?? 0);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadUnread();
+      const interval = setInterval(loadUnread, 60_000);
+      return () => clearInterval(interval);
+    }, [loadUnread]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -213,6 +227,18 @@ export default function ShopCatalogueScreen() {
       <View style={s.header}>
         <Logo size={28} />
         <View style={s.headerActions}>
+          <Pressable
+            style={s.iconButton}
+            onPress={() => router.push('/(app)/notifications' as any)}
+            accessibilityLabel="Notifications"
+          >
+            <Feather name="bell" size={20} color={C.ink} />
+            {unreadCount > 0 && (
+              <View style={s.notificationDot}>
+                <Text style={s.cartDotText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+              </View>
+            )}
+          </Pressable>
           <Pressable
             style={s.iconButton}
             onPress={() => router.push('/(app)/(tabs)/chat')}
@@ -501,6 +527,18 @@ const s = StyleSheet.create({
     top: -3,
     right: -3,
     backgroundColor: C.sage,
+    borderRadius: 8,
+    minWidth: 16,
+    height: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  notificationDot: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    backgroundColor: C.danger,
     borderRadius: 8,
     minWidth: 16,
     height: 16,

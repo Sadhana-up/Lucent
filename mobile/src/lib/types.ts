@@ -156,7 +156,9 @@ export interface SellerOrderItem {
 export interface SellerOrder {
   id: string;
   orderNumber: string;
+  /** Seller-specific fulfilment status. */
   status: OrderStatus;
+  orderStatus?: OrderStatus;
   paymentStatus: string;
   paymentProvider?: string | null;
   totalAmount: number;
@@ -168,6 +170,10 @@ export interface SellerOrder {
   notes?: string | null;
   trackingNumber?: string | null;
   carrier?: string | null;
+  fulfillmentId?: string | null;
+  cashCollectedAt?: string | null;
+  canMarkCashCollected?: boolean;
+  isMultiSeller?: boolean;
   cancelledAt?: string | null;
   cancelReason?: string | null;
   refundStatus: string;
@@ -378,6 +384,19 @@ export interface ChatHistoryMessage {
   content: string;
   reasoning?: string;
   timestamp?: number;
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+export interface AppNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  orderId: string | null;
+  data: Record<string, unknown> | null;
+  readAt: string | null;
+  createdAt: string;
 }
 
 // ─── Audit log ────────────────────────────────────────────────────────────────

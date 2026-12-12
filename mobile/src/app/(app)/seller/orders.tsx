@@ -139,12 +139,16 @@ export default function SellerOrdersScreen() {
               ? {
                   ...item,
                   status: (res.data?.status as SellerOrder['status']) ?? item.status,
+                  orderStatus: res.data?.orderStatus ?? item.orderStatus,
                   paymentStatus: res.data?.paymentStatus ?? item.paymentStatus,
                   refundStatus: res.data?.refundStatus ?? item.refundStatus,
                   refundReason: res.data?.refundReason ?? item.refundReason,
                   refundedAt: res.data?.refundedAt ?? item.refundedAt,
                   trackingNumber: res.data?.trackingNumber ?? item.trackingNumber,
                   carrier: res.data?.carrier ?? item.carrier,
+                  cashCollectedAt: res.data?.cashCollectedAt ?? item.cashCollectedAt,
+                  canMarkCashCollected:
+                    res.data?.canMarkCashCollected ?? item.canMarkCashCollected,
                   cancelledAt: res.data?.cancelledAt ?? item.cancelledAt,
                   cancelReason: res.data?.cancelReason ?? item.cancelReason,
                 }
@@ -360,6 +364,12 @@ export default function SellerOrdersScreen() {
                           {order.refundReason ? (
                             <Text style={s.refundReason}>Reason: {order.refundReason}</Text>
                           ) : null}
+                          {order.isMultiSeller ? (
+                            <Text style={s.infoSub}>
+                              This order contains items from more than one seller. Returns and
+                              refunds are coordinated by Lucent support.
+                            </Text>
+                          ) : (
                           <View style={s.actionRow}>
                             {order.status === 'RETURN_REQUESTED' ? (
                               <>
@@ -377,6 +387,7 @@ export default function SellerOrdersScreen() {
                               <ActionBtn label="Mark refunded" disabled={isBusy} onPress={() => void runAction(order, 'mark_refunded')} />
                             ) : null}
                           </View>
+                          )}
                         </View>
                       ) : null}
 
@@ -406,6 +417,23 @@ export default function SellerOrdersScreen() {
                             label={isBusy ? 'Saving…' : 'Save tracking'}
                             disabled={isBusy}
                             onPress={() => handleSaveTracking(order)}
+                          />
+                        </View>
+                      ) : null}
+
+                      {order.canMarkCashCollected ? (
+                        <View style={s.section}>
+                          <View style={s.sectionTitleRow}>
+                            <Feather name="briefcase" size={14} color={C.sage} />
+                            <Text style={s.sectionTitle}>Cash on delivery</Text>
+                          </View>
+                          <Text style={s.infoSub}>
+                            Confirm the cash was collected for your delivered items.
+                          </Text>
+                          <ActionBtn
+                            label={isBusy ? 'Saving…' : 'Mark cash collected'}
+                            disabled={isBusy}
+                            onPress={() => void runAction(order, 'mark_cash_collected')}
                           />
                         </View>
                       ) : null}
