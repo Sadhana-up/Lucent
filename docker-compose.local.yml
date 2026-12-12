@@ -5,7 +5,7 @@
 #   docker compose -f docker-compose.local.yml up -d
 #   # then, on the host:
 #   npm run start
-#   cd server && uv run uvicorn main:app --host 0.0.0.0 --port 8000
+#   cd server && uv run uvicorn main:app --host 0.0.0.0 --port 8000 --loop none
 
 services:
   # ── PostgreSQL (published so host Next.js can connect) ─────

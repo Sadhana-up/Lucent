@@ -16,34 +16,15 @@ RUN npx prisma generate
 FROM base AS builder
 WORKDIR /app
 
-# Build-time env vars required by Next.js
-ARG BETTER_AUTH_URL
-ARG BETTER_AUTH_SECRET
-ARG DATABASE_URL
-ARG CHAT_BACKEND_URL
-ARG INTERNAL_API_KEY
-ARG GOOGLE_CLIENT_ID
-ARG GOOGLE_CLIENT_SECRET
-ARG RESEND_API_KEY
-ARG EMAIL_FROM
-ARG DEV_EMAIL_OVERRIDE
+# Only public configuration is a build argument. Runtime secrets are never
+# passed through `docker build` and never become image layers.
 ARG NEXT_PUBLIC_APP_URL=https://lucentnepal.com
-ARG KHALTI_SECRET_KEY
-ARG KHALTI_BASE_URL=https://dev.khalti.com/api/v2
-
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL
-ENV BETTER_AUTH_URL=$BETTER_AUTH_URL
-ENV BETTER_AUTH_SECRET=$BETTER_AUTH_SECRET
-ENV DATABASE_URL=$DATABASE_URL
-ENV CHAT_BACKEND_URL=$CHAT_BACKEND_URL
-ENV INTERNAL_API_KEY=$INTERNAL_API_KEY
-ENV GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID
-ENV GOOGLE_CLIENT_SECRET=$GOOGLE_CLIENT_SECRET
-ENV RESEND_API_KEY=$RESEND_API_KEY
-ENV EMAIL_FROM=$EMAIL_FROM
-ENV DEV_EMAIL_OVERRIDE=$DEV_EMAIL_OVERRIDE
-ENV KHALTI_SECRET_KEY=$KHALTI_SECRET_KEY
-ENV KHALTI_BASE_URL=$KHALTI_BASE_URL
+
+# Explicit build phase flag lets module-level auth initialisation use a
+# non-secret placeholder. The runner stage does not inherit it; real secrets
+# are supplied only at runtime by the orchestrator.
+ENV LUCENT_BUILD=1
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -93,5 +74,6 @@ USER nextjs
 EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+ENV UPLOAD_DIR=/app/uploads
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

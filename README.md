@@ -20,6 +20,14 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Backend operations, tests and backups
+
+- Backend remediation and lifecycle details: [`docs/BACKEND_PRODUCTION_REMEDIATION.md`](docs/BACKEND_PRODUCTION_REMEDIATION.md).
+- `npm test` — unit tests (orders, idempotency, uploads).
+- `TEST_DATABASE_URL=... npm run test:integration` — order/COD/outbox/rate-limit tests against a disposable Postgres database.
+- `./scripts/backup.sh` — Postgres + uploads + AI artifacts; `CONFIRM_RESTORE=yes ./scripts/restore.sh <dir>` to restore.
+- Payments are **Cash on Delivery only** in this release.
+
 ## Local, production-like setup (HTTPS behind nginx)
 
 Postgres and nginx run in Docker. **Next.js and FastAPI run on the host** as

@@ -1,8 +1,22 @@
 # dependencies
 node_modules
+**/node_modules
 .pnp
 .pnp.*
 .yarn
+
+# unrelated applications / local artifacts
+mobile
+server
+tests
+docs
+scripts
+.agents
+.serena
+.github
+splashscreen_refrence
+backups
+*.apk
 
 # next.js
 .next

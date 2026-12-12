@@ -24,6 +24,7 @@ services:
     container_name: lucent-fastapi
     restart: unless-stopped
     environment:
+      - APP_ENV=production
       - DATABASE_URL=postgresql://${POSTGRES_USER:-lucent}:${POSTGRES_PASSWORD:-lucent_dev_password}@db:5432/${POSTGRES_DB:-lucent_db}
       - GOOGLE_API_KEY=${GOOGLE_API_KEY}
       - RATE_LIMIT_WINDOW=${RATE_LIMIT_WINDOW:-60}
@@ -40,20 +41,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      # Only public, build-time configuration belongs here. Secrets are
+      # injected at runtime via `environment` below.
       args:
-        - BETTER_AUTH_URL=${BETTER_AUTH_URL:-https://lucentnepal.com}
-        - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
-        - DATABASE_URL=postgresql://${POSTGRES_USER:-lucent}:${POSTGRES_PASSWORD:-lucent_dev_password}@db:5432/${POSTGRES_DB:-lucent_db}
-        - CHAT_BACKEND_URL=http://fastapi:8000
-        - INTERNAL_API_KEY=${INTERNAL_API_KEY}
-        - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
-        - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
-        - RESEND_API_KEY=${RESEND_API_KEY}
-        - EMAIL_FROM=${EMAIL_FROM}
-        - DEV_EMAIL_OVERRIDE=${DEV_EMAIL_OVERRIDE}
         - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-https://lucentnepal.com}
-        - KHALTI_SECRET_KEY=${KHALTI_SECRET_KEY}
-        - KHALTI_BASE_URL=${KHALTI_BASE_URL:-https://dev.khalti.com/api/v2}
     container_name: lucent-nextjs
     restart: unless-stopped
     environment:
@@ -71,8 +62,12 @@ services:
       - TRUSTED_ORIGINS=${TRUSTED_ORIGINS:-https://lucentnepal.com}
       - NEXTAUTH_URL=${BETTER_AUTH_URL:-https://lucentnepal.com}
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-https://lucentnepal.com}
-      - KHALTI_SECRET_KEY=${KHALTI_SECRET_KEY}
-      - KHALTI_BASE_URL=${KHALTI_BASE_URL:-https://dev.khalti.com/api/v2}
+      - UPLOAD_DIR=/app/uploads
+      # Optional shared secret for an external outbox/expiry cron.
+      - CRON_SECRET=${CRON_SECRET}
+    volumes:
+      # Uploaded product/avatar images must survive container recreation.
+      - uploads_data:/app/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -97,3 +92,4 @@ services:
 volumes:
   postgres_data:
   artifacts_data:
+  uploads_data:
