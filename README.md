@@ -90,6 +90,63 @@ certificate (or a click-through/HSTS exception) for `localhost`. Clearing cookie
 - No Redis container: nothing in the app connects to Redis (rate limiting is in-memory).
 - To use the real Let's Encrypt setup instead, use the original `docker-compose.yml`.
 
+## Persistent uploads & backups
+
+User-uploaded images are written to `/app/uploads` inside the Next.js
+container. In `docker-compose.yml` this path is backed by the named volume
+`uploads_data`, so uploads survive container recreation and image upgrades.
+
+Verify the mount (and optionally prove persistence across a container
+recreation):
+
+```bash
+./scripts/verify-uploads-volume.sh          # check the mount
+./scripts/verify-uploads-volume.sh --deep   # recreate container, confirm a file survives
+```
+
+> **Upgrading an existing deployment.** If the running container already holds
+> uploads in its writable layer (before this volume existed), copy them out
+> before recreating the container, then copy them back into the new volume:
+>
+> ```bash
+> docker cp lucent-nextjs:/app/uploads ./uploads-migrate
+> docker compose up -d --force-recreate nextjs
+> docker cp ./uploads-migrate/. lucent-nextjs:/app/uploads/
+> rm -rf ./uploads-migrate
+> ```
+
+### Backups
+
+`scripts/backup.sh` archives the PostgreSQL database (custom `pg_dump` format),
+the uploads volume, and the FastAPI artifacts volume (when present) into
+`backups/<UTC timestamp>/`, with a manifest and SHA-256 checksums. Old backups
+are pruned by `RETENTION_DAYS` (default `14`, `0` disables pruning).
+
+```bash
+./scripts/backup.sh                          # production stack
+COMPOSE_FILE=docker-compose.local.yml ./scripts/backup.sh   # local stack
+RETENTION_DAYS=30 ./scripts/backup.sh
+```
+
+Run it nightly with cron (example: 02:30 daily):
+
+```cron
+30 2 * * * cd /path/to/Lucent && ./scripts/backup.sh >> backups/backup.log 2>&1
+```
+
+Restore a backup (destructive — replaces the database and uploads). It verifies
+checksums, stops the app services during the database restore, then restarts
+them:
+
+```bash
+./scripts/restore.sh backups/20260101T000000Z
+# non-interactive:
+RESTORE_YES=1 ./scripts/restore.sh backups/20260101T000000Z
+```
+
+Copy the `backups/` directory off-host (e.g. object storage) for disaster
+recovery — a backup on the same disk does not protect against disk failure.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
