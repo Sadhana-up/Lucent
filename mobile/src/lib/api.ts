@@ -40,7 +40,7 @@ export function resolveImageUrl(url?: string | null): string {
 async function getAuthHeaders(): Promise<HeadersInit> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   try {
-    const cookie = authClient.getCookie();
+    const cookie = await authClient.getCookie();
     if (cookie) {
       headers['Cookie'] = cookie;
     }
