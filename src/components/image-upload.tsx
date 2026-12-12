@@ -1,8 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
-import { Upload, X, Image as ImageIcon, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Upload, X, Loader2 } from "lucide-react";
 
 const C = {
   primary: "#4a6741",
@@ -58,8 +57,8 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
       }
 
       onChange([...value, ...data.urls]);
-    } catch (err: any) {
-      setError(err.message || "Upload failed");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
     }
@@ -166,7 +165,7 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif"
         className="hidden"
         onChange={(e) => {
           if (e.target.files) {
