@@ -113,6 +113,8 @@ export interface Order {
   discountAmount?: number;
   currency?: string;
   shippingAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   contactPhone: string;
   notes?: string | null;
   paymentProvider?: string | null;
@@ -160,6 +162,8 @@ export interface SellerOrder {
   totalAmount: number;
   sellerSubtotal: number;
   shippingAddress: string;
+  latitude?: number | null;
+  longitude?: number | null;
   contactPhone: string;
   notes?: string | null;
   trackingNumber?: string | null;
@@ -358,6 +362,22 @@ export interface PaginatedWishlist {
   total: number;
   page: number;
   limit: number;
+}
+
+// ─── Chat history ─────────────────────────────────────────────────────────────
+
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  preview: string;
+  last_update_time: number;
+}
+
+export interface ChatHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  reasoning?: string;
+  timestamp?: number;
 }
 
 // ─── Audit log ────────────────────────────────────────────────────────────────

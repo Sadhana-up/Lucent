@@ -17,6 +17,7 @@
     "verify:reservations": "npx tsx scripts/verify-reservations.ts",
     "verify:routines": "npx tsx scripts/verify-routines.ts",
     "verify:semantic": "cd server && uv run python -m scripts.verify_semantic"
+    "verify:ranking": "npx tsx scripts/verify-ranking.ts"
   },
   "prisma": {
     "seed": "npx tsx prisma/seed.ts"
