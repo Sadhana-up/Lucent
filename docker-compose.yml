@@ -73,6 +73,10 @@ services:
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-https://lucentnepal.com}
       - KHALTI_SECRET_KEY=${KHALTI_SECRET_KEY}
       - KHALTI_BASE_URL=${KHALTI_BASE_URL:-https://dev.khalti.com/api/v2}
+    volumes:
+      # User-uploaded images. Named volume so uploads survive container
+      # recreation/upgrades (the image's /app/uploads is owned by uid 1001).
+      - uploads_data:/app/uploads
     depends_on:
       db:
         condition: service_healthy
@@ -97,3 +101,4 @@ services:
 volumes:
   postgres_data:
   artifacts_data:
+  uploads_data:
