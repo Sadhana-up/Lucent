@@ -6,7 +6,7 @@ import {
   AccountDeletionError,
   deleteAccount,
 } from "@/lib/account-deletion";
-import { processOutboxSafely } from "@/lib/outbox";
+import { processOutboxBatch } from "@/lib/outbox";
 
 const FRESH_SESSION_MS = 15 * 60 * 1000;
 
@@ -111,8 +111,21 @@ export async function DELETE(request: NextRequest) {
     }
 
     const result = await deleteAccount(session.user.id);
-    void processOutboxSafely();
-    const response = NextResponse.json({ ok: true, ...result });
+    // Attempt AI cleanup immediately, but never roll back a completed deletion
+    // if the downstream service is down — report whether cleanup is still pending.
+    await processOutboxBatch(5).catch((error) => {
+      console.error("Outbox delivery after account deletion failed:", error);
+    });
+    const cleanup = await prisma.outboxEvent.findUnique({
+      where: { dedupeKey: `account:${session.user.id}:ai-cleanup` },
+      select: { status: true },
+    });
+    const aiCleanupPending = cleanup?.status !== "DONE";
+    const response = NextResponse.json({
+      ok: true,
+      ...result,
+      aiCleanupPending,
+    });
     clearAuthCookies(response);
     return response;
   } catch (error) {

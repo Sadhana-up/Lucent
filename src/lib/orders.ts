@@ -190,6 +190,6 @@ export type SellerOrder = {
   returnRequestedAt: string | null;
   createdAt: string;
   updatedAt: string;
-  customer: { name: string; email: string };
+  customer: { name: string };
   items: SellerOrderItem[];
 };

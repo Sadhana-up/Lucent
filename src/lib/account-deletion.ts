@@ -245,6 +245,7 @@ export async function deleteAccount(userId: string): Promise<{
           skinType: null,
           skinConcerns: null,
           onboardingCompleted: true,
+          onboardingSkipped: false,
           latitude: null,
           longitude: null,
           deliveryAddress: null,

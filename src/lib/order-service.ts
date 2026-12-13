@@ -374,6 +374,15 @@ export async function cancelOrder(input: {
   }
 
   await prisma.$transaction(async (tx) => {
+    // Serialize with seller fulfilment updates by locking the parent row first.
+    await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${existing.id} FOR UPDATE`;
+    const current = await tx.order.findUnique({
+      where: { id: existing.id },
+      select: { status: true, paymentStatus: true },
+    });
+    if (!current) throw new OrderError("Order not found", 404);
+    if (current.status === "CANCELLED") return;
+
     // Re-read and conditionally claim every active fulfilment. If a seller
     // dispatched a shipment between the pre-check and this transaction, the
     // claim count will not match and the whole cancellation rolls back.
@@ -412,7 +421,7 @@ export async function cancelOrder(input: {
       cancelledAt: new Date(),
       cancelReason: input.reason?.trim() || "Cancelled",
     };
-    if (existing.paymentStatus === "PAID") {
+    if (current.paymentStatus === "PAID") {
       data.refundStatus = "REQUESTED";
       data.refundReason = input.reason?.trim() || "Cancelled order refund";
       data.refundRequestedAt = new Date();
@@ -466,35 +475,36 @@ export async function requestOrderAction(input: {
   action: "request_return" | "request_refund";
   reason: string;
 }): Promise<OrderWithRelations> {
-  const order = await prisma.order.findUnique({
-    where: { id: input.orderId },
-    include: { fulfillments: true },
-  });
-  if (!order) throw new OrderError("Order not found", 404);
-
-  const isOwner = order.customerId === input.actorId;
-  const isAdmin = input.actorRole === "admin";
-  if (!isOwner && !isAdmin) throw new OrderError("Forbidden", 403);
-
   const reason = input.reason.trim().slice(0, 1000);
   if (!reason) throw new OrderError("A reason is required.", 400);
-
-  if (input.action === "request_return" && order.status !== "DELIVERED") {
-    throw new OrderError("Return can only be requested for delivered orders.", 400);
-  }
-  if (input.action === "request_refund") {
-    if (order.paymentStatus !== "PAID") {
-      throw new OrderError("Refund can only be requested for paid orders.", 400);
-    }
-    if (order.refundStatus !== "NONE") {
-      throw new OrderError("A refund has already been requested for this order.", 400);
-    }
-    if (order.status === "CANCELLED" || order.status === "REFUNDED") {
-      throw new OrderError("Refund cannot be requested at this stage.", 400);
-    }
-  }
+  const isAdmin = input.actorRole === "admin";
 
   await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${input.orderId} FOR UPDATE`;
+    const order = await tx.order.findUnique({
+      where: { id: input.orderId },
+      include: { fulfillments: true },
+    });
+    if (!order) throw new OrderError("Order not found", 404);
+
+    const isOwner = order.customerId === input.actorId;
+    if (!isOwner && !isAdmin) throw new OrderError("Forbidden", 403);
+
+    if (input.action === "request_return" && order.status !== "DELIVERED") {
+      throw new OrderError("Return can only be requested for delivered orders.", 400);
+    }
+    if (input.action === "request_refund") {
+      if (order.paymentStatus !== "PAID") {
+        throw new OrderError("Refund can only be requested for paid orders.", 400);
+      }
+      if (order.refundStatus !== "NONE") {
+        throw new OrderError("A refund has already been requested for this order.", 400);
+      }
+      if (order.status === "CANCELLED" || order.status === "REFUNDED") {
+        throw new OrderError("Refund cannot be requested at this stage.", 400);
+      }
+    }
+
     const now = new Date();
     const data: Prisma.OrderUpdateInput = {};
 
@@ -551,7 +561,7 @@ export async function requestOrderAction(input: {
   });
 
   void processOutboxSafely();
-  const updated = await findOrderWithRelations(prisma, order.id);
+  const updated = await findOrderWithRelations(prisma, input.orderId);
   if (!updated) throw new OrderError("Order not found after update", 404);
   return updated;
 }
@@ -567,20 +577,20 @@ export async function sellerUpdateFulfillment(input: {
   carrier?: string | null;
   cashCollected?: boolean;
 }): Promise<OrderWithRelations> {
-  const order = await prisma.order.findUnique({
+  const initial = await prisma.order.findUnique({
     where: { id: input.orderId },
     include: {
       fulfillments: true,
       items: { include: { product: { select: { sellerId: true } } } },
     },
   });
-  if (!order) throw new OrderError("Order not found", 404);
-
-  const ownsItems = order.items.some((item) => item.product.sellerId === input.sellerId);
-  if (!ownsItems) throw new OrderError("Forbidden", 403);
-
-  const fulfillment = order.fulfillments.find((row) => row.sellerId === input.sellerId);
-  if (!fulfillment) throw new OrderError("Seller fulfilment not found", 404);
+  if (!initial) throw new OrderError("Order not found", 404);
+  if (!initial.items.some((item) => item.product.sellerId === input.sellerId)) {
+    throw new OrderError("Forbidden", 403);
+  }
+  if (!initial.fulfillments.some((row) => row.sellerId === input.sellerId)) {
+    throw new OrderError("Seller fulfilment not found", 404);
+  }
 
   const isReturnAction = [
     "approve_return",
@@ -589,8 +599,7 @@ export async function sellerUpdateFulfillment(input: {
     "reject_refund",
     "mark_refunded",
   ].includes(input.action);
-
-  if (isReturnAction && order.fulfillments.length > 1) {
+  if (isReturnAction && initial.fulfillments.length > 1) {
     throw new OrderError(
       "Returns and refunds for multi-seller orders must be handled by an administrator.",
       403,
@@ -599,6 +608,16 @@ export async function sellerUpdateFulfillment(input: {
   }
 
   await prisma.$transaction(async (tx) => {
+    // Lock the parent order first (same lock order as cancelOrder) so all
+    // status/refund transitions for one order serialize cleanly.
+    await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${input.orderId} FOR UPDATE`;
+    const order = await tx.order.findUniqueOrThrow({
+      where: { id: input.orderId },
+      include: { fulfillments: true },
+    });
+    const fulfillment = order.fulfillments.find((row) => row.sellerId === input.sellerId);
+    if (!fulfillment) throw new OrderError("Seller fulfilment not found", 404);
+
     const now = new Date();
     const fulfillmentData: Prisma.OrderFulfillmentUpdateManyMutationInput = {};
 
@@ -618,14 +637,15 @@ export async function sellerUpdateFulfillment(input: {
       if (input.trackingNumber) fulfillmentData.trackingNumber = input.trackingNumber.slice(0, 200);
       if (input.carrier) fulfillmentData.carrier = input.carrier.slice(0, 100);
 
+      const claimed = await tx.orderFulfillment.updateMany({
+        where: { id: fulfillment.id, status: fulfillment.status },
+        data: fulfillmentData,
+      });
+      if (claimed.count !== 1) {
+        throw new OrderError("This shipment changed while you were updating it. Refresh and try again.", 409);
+      }
+
       if (next === "CANCELLED") {
-        const claimed = await tx.orderFulfillment.updateMany({
-          where: { id: fulfillment.id, status: fulfillment.status },
-          data: fulfillmentData,
-        });
-        if (claimed.count !== 1) {
-          throw new OrderError("This shipment changed while you were updating it. Refresh and try again.", 409);
-        }
         await releaseOrderStockTx(tx, order.id, input.sellerId);
         if (order.paymentStatus === "PAID" && order.refundStatus === "NONE") {
           await tx.order.update({
@@ -636,14 +656,6 @@ export async function sellerUpdateFulfillment(input: {
               refundRequestedAt: now,
             },
           });
-        }
-      } else {
-        const claimed = await tx.orderFulfillment.updateMany({
-          where: { id: fulfillment.id, status: fulfillment.status },
-          data: fulfillmentData,
-        });
-        if (claimed.count !== 1) {
-          throw new OrderError("This shipment changed while you were updating it. Refresh and try again.", 409);
         }
       }
 
@@ -656,7 +668,7 @@ export async function sellerUpdateFulfillment(input: {
         throw new OrderError("Tracking cannot be updated for a closed shipment.", 400);
       }
       const claimed = await tx.orderFulfillment.updateMany({
-        where: { id: fulfillment.id, status: { notIn: ["DELIVERED", "CANCELLED"] } },
+        where: { id: fulfillment.id, status: fulfillment.status },
         data: {
           trackingNumber: input.trackingNumber.slice(0, 200),
           carrier: input.carrier?.slice(0, 100) ?? fulfillment.carrier,
@@ -675,47 +687,63 @@ export async function sellerUpdateFulfillment(input: {
         where: { id: fulfillment.id },
         data: { status: "DELIVERED" },
       });
-      const data: Prisma.OrderUpdateInput = { status: "RETURNED" };
-      if (order.refundStatus === "REQUESTED") data.refundStatus = "APPROVED";
-      await tx.order.update({ where: { id: order.id }, data });
+      const claimed = await tx.order.updateMany({
+        where: { id: order.id, status: "RETURN_REQUESTED" },
+        data: {
+          status: "RETURNED",
+          ...(order.refundStatus === "REQUESTED" ? { refundStatus: "APPROVED" } : {}),
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new OrderError("The order changed while you were updating it. Refresh and try again.", 409);
+      }
       await releaseOrderStockTx(tx, order.id, input.sellerId);
     } else if (input.action === "reject_return") {
       if (order.status !== "RETURN_REQUESTED") {
         throw new OrderError("There is no return to reject.", 400);
       }
-      await tx.order.update({
-        where: { id: order.id },
+      const claimed = await tx.order.updateMany({
+        where: { id: order.id, status: "RETURN_REQUESTED" },
         data: {
           status: "DELIVERED",
           refundStatus: "REJECTED",
           refundReason: input.reason?.trim() || order.refundReason,
         },
       });
+      if (claimed.count !== 1) {
+        throw new OrderError("The order changed while you were updating it. Refresh and try again.", 409);
+      }
     } else if (input.action === "approve_refund") {
       if (order.refundStatus !== "REQUESTED") {
         throw new OrderError("There is no refund request to review.", 400);
       }
-      await tx.order.update({
-        where: { id: order.id },
+      const claimed = await tx.order.updateMany({
+        where: { id: order.id, refundStatus: "REQUESTED" },
         data: { refundStatus: "APPROVED" },
       });
+      if (claimed.count !== 1) {
+        throw new OrderError("The refund request changed while you were updating it. Refresh and try again.", 409);
+      }
     } else if (input.action === "reject_refund") {
       if (order.refundStatus !== "REQUESTED") {
         throw new OrderError("There is no refund request to review.", 400);
       }
-      await tx.order.update({
-        where: { id: order.id },
+      const claimed = await tx.order.updateMany({
+        where: { id: order.id, refundStatus: "REQUESTED" },
         data: {
           refundStatus: "REJECTED",
           status: order.status === "RETURN_REQUESTED" ? "DELIVERED" : order.status,
         },
       });
+      if (claimed.count !== 1) {
+        throw new OrderError("The refund request changed while you were updating it. Refresh and try again.", 409);
+      }
     } else if (input.action === "mark_refunded") {
       if (!["APPROVED", "PROCESSING"].includes(order.refundStatus)) {
         throw new OrderError("Approve the refund before marking it as refunded.", 400);
       }
-      await tx.order.update({
-        where: { id: order.id },
+      const claimed = await tx.order.updateMany({
+        where: { id: order.id, refundStatus: { in: ["APPROVED", "PROCESSING"] } },
         data: {
           refundStatus: "REFUNDED",
           refundedAt: now,
@@ -723,6 +751,9 @@ export async function sellerUpdateFulfillment(input: {
           ...(order.paymentStatus === "PAID" ? { paymentStatus: "REFUNDED" } : {}),
         },
       });
+      if (claimed.count !== 1) {
+        throw new OrderError("The refund request changed while you were updating it. Refresh and try again.", 409);
+      }
     } else {
       throw new OrderError("Unsupported action", 400);
     }
@@ -754,7 +785,7 @@ export async function sellerUpdateFulfillment(input: {
   });
 
   void processOutboxSafely();
-  const updated = await findOrderWithRelations(prisma, order.id);
+  const updated = await findOrderWithRelations(prisma, initial.id);
   if (!updated) throw new OrderError("Order not found after update", 404);
   return updated;
 }
@@ -765,6 +796,9 @@ async function collectCashInTx(
   sellerId: string,
   actorId: string,
 ): Promise<void> {
+  // Serialize collections for the whole order; otherwise two sellers marking
+  // cash at once can each see the other as unpaid and never flip PAID.
+  await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
   const order = await tx.order.findUnique({
     where: { id: orderId },
     include: { fulfillments: true },
