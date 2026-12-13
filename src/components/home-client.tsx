@@ -1,83 +1,66 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
-import { StoreNavbar } from "@/components/store-navbar";
-import { UserProfileModal } from "@/components/user-profile-modal";
+import { SmoothScrollProvider } from "@/components/landing/smooth-scroll-provider";
+import { HeroScrollCanvas } from "@/components/landing/hero-scroll-canvas";
+import { EditorialProductCard } from "@/components/landing/editorial-product-card";
 import {
-  Camera,
-  MessageCircle,
-  FlaskConical,
-  Map,
-  ArrowRight,
-  CheckCircle,
-  Sliders,
-  Layers,
-  Leaf,
-  Shield,
-  Zap,
-  ShoppingBag,
-  Package,
-  Menu,
-  X as CloseIcon,
-  LayoutDashboard,
-  Sparkles,
-} from "lucide-react";
+  EditorialSplitSection,
+  FormulationCharterSection,
+} from "@/components/landing/editorial-split-and-charter";
+import { MaskedBottleReveal } from "@/components/landing/masked-bottle-reveal";
+import { AiInsightsBand } from "@/components/landing/ai-insights-band";
+import { WhatMakesDifferent } from "@/components/landing/what-makes-different";
+import { CommunityMarquee } from "@/components/landing/community-marquee";
+import { EditorialFooter } from "@/components/landing/editorial-footer";
+import { BlurRevealText } from "@/components/landing/motion-primitives";
+import type { LandingProduct, LandingShop } from "@/components/landing/types";
 
-/* ─── Palette ─── */
-const C = {
-  primary: "#435B49",
-  primaryLight: "#5B7562",
-  primaryDark: "#2B3B2F",
-  primaryGhost: "rgba(67, 91, 73, 0.05)",
-  accent: "#9A94C5",
-  accentGhost: "rgba(154, 148, 197, 0.06)",
-  rose: "#5A7F75",
-  roseGhost: "rgba(90, 127, 117, 0.08)",
-  bg: "#FAF6F0",
-  bgWarm: "#F5EFEB",
-  text: "#2A2A28",
-  textSecondary: "#5C5C58",
-  textMuted: "#9C9C96",
-  border: "#EAE2D9",
-  borderLight: "#F4EFE7",
-};
+const EXPO_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-const NAV_LINKS = [
-  { label: "Shop", href: "/shop" },
-  { label: "Apothecaries", href: "/shops" },
-  { label: "AI Consult", href: "/chat" },
-  { label: "How it works", href: "#how-it-works" },
-  { label: "Tools", href: "#tools" },
+interface HomeClientProps {
+  featuredProducts: LandingProduct[];
+  dailyEssentials?: LandingProduct[];
+  verifiedShops: LandingShop[];
+}
+
+const FALLBACK_ESSENTIALS = [
+  {
+    title: "Daily Barrier Cleanser",
+    subtitle: "Gentle non-stripping ritual · Shop catalog",
+    image: "/images/editorial/essential-fallback-1.jpg",
+    href: "/shop",
+  },
+  {
+    title: "Ceramide Recovery Cream",
+    subtitle: "Overnight barrier seal · Shop catalog",
+    image: "/images/editorial/essential-fallback-2.jpg",
+    href: "/shop",
+  },
+  {
+    title: "Botanical Hydrating Mist",
+    subtitle: "Soothing prep layer · Shop catalog",
+    image: "/images/editorial/essential-fallback-3.jpg",
+    href: "/shop",
+  },
+  {
+    title: "Mineral Daily Defense SPF",
+    subtitle: "Broad-spectrum morning step · Shop catalog",
+    image: "/images/editorial/essential-fallback-4.jpg",
+    href: "/shop",
+  },
 ];
 
-/* ─── Data ─── */
-const STEPS = [
-  { num: "01", icon: Camera, title: "Capture", desc: "A quick selfie or photo of your skin. We take it from there." },
-  { num: "02", icon: MessageCircle, title: "Consult", desc: "Tell us about your routine, lifestyle, and what hasn't worked before." },
-  { num: "03", icon: FlaskConical, title: "Analyze", desc: "A detailed breakdown of what your skin actually needs — not what's trending." },
-  { num: "04", icon: Map, title: "Navigate", desc: "Your personalized routine, product picks, and a plan you can stick with." },
-];
-
-const FEATURES = [
-  { icon: Leaf, title: "Skin Profile", desc: "Your skin type, environment, and history in one place. Updated as you go." },
-  { icon: FlaskConical, title: "Ingredient Check", desc: "We cross-reference every product against what your skin can actually handle." },
-  { icon: Shield, title: "Barrier Watch", desc: "We flag when your routine is wearing down your skin barrier — before you notice." },
-  { icon: Zap, title: "Fast Answers", desc: "No waiting rooms. Upload, chat, get your routine. Usually under five minutes." },
-  { icon: Sliders, title: "Routine Builder", desc: "Morning and evening steps laid out clearly. Swap products, adjust order.", href: "/shop/routine" },
-  { icon: Layers, title: "Product Layering", desc: "See which products play well together and which ones cancel each other out." },
-];
-
-/* ─── Main Component ─── */
-export function HomeClient() {
+export function HomeClient({
+  featuredProducts,
+  dailyEssentials = [],
+  verifiedShops,
+}: HomeClientProps) {
   const router = useRouter();
-  const [scrolled, setScrolled] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { data: session } = authClient.useSession();
 
   useEffect(() => {
@@ -88,452 +71,199 @@ export function HomeClient() {
     }
   }, [session, router]);
 
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 20);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+  const essentialsList =
+    dailyEssentials.length > 0 ? dailyEssentials : featuredProducts;
+  const fallbackSlotsNeeded = Math.max(0, 9 - essentialsList.length);
+  const fallbackCards = Array.from(
+    { length: fallbackSlotsNeeded },
+    (_, i) => FALLBACK_ESSENTIALS[i % FALLBACK_ESSENTIALS.length]
+  );
 
   return (
-    <div className="min-h-screen font-sans antialiased" style={{ background: C.bg, color: C.text }}>
+    <SmoothScrollProvider>
+      <div className="lucent-landing min-h-screen bg-[#F0FAFB] text-[#121817]">
+        <main id="main-content">
+          {/* 1. Overlay Hero Header + Scroll-Scrubbed Canvas Hero */}
+          <HeroScrollCanvas isAuthenticated={Boolean(session?.user)} />
 
-      {/* ── Navbar ── */}
-      <StoreNavbar />
-
-      {/* ── Hero ── */}
-      <section className="max-w-5xl mx-auto px-6 pt-20 pb-24 md:pt-32 md:pb-32">
-        <div className="max-w-2xl">
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.5 }}
-            className="text-xs font-medium tracking-widest uppercase mb-5"
-            style={{ color: C.primary }}
+          {/* 2. Featured Formulations (#F0FAFB, hard cut from Hero) */}
+          <section
+            aria-label="Featured Formulations"
+            className="bg-[#F0FAFB] py-24 lg:py-32"
           >
-            Skincare, simplified
-          </motion.p>
-
-          <motion.h1
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.1 }}
-            className="text-4xl sm:text-5xl md:text-6xl font-serif font-bold leading-[1.1] mb-6"
-            style={{ color: C.text }}
-          >
-            Your skin has a story.
-            <br />
-            <span style={{ color: C.primary }}>We help you read it.</span>
-          </motion.h1>
-
-          <motion.p
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.2 }}
-            className="text-base md:text-lg leading-relaxed mb-10 max-w-lg"
-            style={{ color: C.textSecondary }}
-          >
-            Upload a photo, tell us about your routine, and get a skincare plan that
-            actually makes sense for your skin — not someone else's.
-          </motion.p>
-
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.3 }}
-            className="flex flex-col sm:flex-row gap-3"
-          >
-            {session ? (
-              <>
-                <Button
-                  size="lg"
-                  className="text-sm font-semibold text-white px-8 h-12 rounded-xl shadow-sm"
-                  style={{ background: C.primary }}
-                  onClick={() => router.push("/shop/dashboard")}
+            <div className="mx-auto max-w-[1280px] px-6">
+              <div className="mx-auto max-w-[440px] text-center">
+                <BlurRevealText
+                  as="h2"
+                  className="text-[clamp(32px,3.4vw,46px)] font-normal tracking-[-0.025em] leading-[1.02] text-[#121817]"
                 >
-                  <LayoutDashboard size={16} className="mr-2" />
-                  Go to My Dashboard
-                </Button>
-                <Button
-                  size="lg"
-                  variant="outline"
-                  className="text-sm h-12 px-8 rounded-xl"
-                  style={{ borderColor: C.border, color: C.textSecondary }}
-                  onClick={() => router.push("/chat")}
-                >
-                  <Sparkles size={16} className="mr-2 text-emerald-700" />
-                  Consult AI Dermatologist
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  size="lg"
-                  className="text-sm font-medium text-white px-8 h-12 rounded-xl"
-                  style={{ background: C.primary }}
-                  onClick={() => router.push("/chat")}
-                >
-                  Start my skin consultation
-                  <ArrowRight size={16} className="ml-2" />
-                </Button>
-                <Button
-                  size="lg"
-                  variant="outline"
-                  className="text-sm h-12 px-8 rounded-xl"
-                  style={{ borderColor: C.border, color: C.textSecondary }}
-                  onClick={() => document.getElementById("how-it-works")?.scrollIntoView({ behavior: "smooth" })}
-                >
-                  See how it works
-                </Button>
-              </>
-            )}
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.5, delay: 0.5 }}
-            className="flex items-center gap-5 mt-8 text-xs"
-            style={{ color: C.textMuted }}
-          >
-            <span className="flex items-center gap-1.5">
-              <CheckCircle size={13} style={{ color: C.primary }} /> Free to start
-            </span>
-            <span className="flex items-center gap-1.5">
-              <CheckCircle size={13} style={{ color: C.primary }} /> No credit card
-            </span>
-            <span className="flex items-center gap-1.5">
-              <CheckCircle size={13} style={{ color: C.primary }} /> Takes 5 minutes
-            </span>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* ── How It Works ── */}
-      <section
-        id="how-it-works"
-        className="py-20"
-        style={{ background: C.bgWarm, borderTop: `1px solid ${C.borderLight}`, borderBottom: `1px solid ${C.borderLight}` }}
-      >
-        <div className="max-w-5xl mx-auto px-6">
-          <p className="text-xs font-medium tracking-widest uppercase mb-3" style={{ color: C.accent }}>
-            How it works
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-serif font-bold mb-14" style={{ color: C.text }}>
-            Four steps. That's it.
-          </h2>
-
-          <div className="grid md:grid-cols-2 gap-8">
-            {STEPS.map((step, i) => {
-              const Icon = step.icon;
-              return (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, y: 16 }}
+                  Featured{" "}
+                  <span className="font-serif italic text-[1.08em] leading-[0.94]">
+                    Formulations.
+                  </span>
+                </BlurRevealText>
+                <motion.p
+                  initial={{ opacity: 0, y: 14 }}
                   whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{ duration: 0.5, delay: i * 0.08 }}
-                  className="flex gap-5"
+                  viewport={{ once: true, amount: "some" }}
+                  transition={{ duration: 0.55, delay: 0.08, ease: EXPO_EASE }}
+                  className="mt-4 text-[11px] leading-[1.6] text-[#6E7775]"
                 >
-                  <div className="flex-shrink-0">
-                    <div
-                      className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-medium"
-                      style={{ background: C.primaryGhost, color: C.primary, border: `1px solid ${C.border}` }}
-                    >
-                      <Icon size={16} />
-                    </div>
-                  </div>
-                  <div>
-                    <p className="text-xs mb-1 font-medium" style={{ color: C.textMuted }}>{step.num}</p>
-                    <h3 className="text-base font-bold mb-1.5" style={{ color: C.text }}>{step.title}</h3>
-                    <p className="text-sm leading-relaxed" style={{ color: C.textSecondary }}>{step.desc}</p>
-                  </div>
-                </motion.div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* ── What We Check ── */}
-      <section id="what-we-check" className="py-20">
-        <div className="max-w-5xl mx-auto px-6">
-          <p className="text-xs font-medium tracking-widest uppercase mb-3" style={{ color: C.accent }}>
-            What we check
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-serif font-bold mb-14" style={{ color: C.text }}>
-            The details that matter.
-          </h2>
-
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {FEATURES.map((f, i) => {
-              const Icon = f.icon;
-              return (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, y: 16 }}
-                  whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true }}
-                  transition={{ duration: 0.5, delay: i * 0.06 }}
-                >
-                  <div className="mb-3">
-                    <Icon size={18} style={{ color: C.primary }} />
-                  </div>
-                  <h3 className="text-sm font-bold mb-1.5" style={{ color: C.text }}>
-                    {"href" in f && f.href ? <Link href={f.href as string} className="hover:underline">{f.title}</Link> : f.title}
-                  </h3>
-                  <p className="text-sm leading-relaxed" style={{ color: C.textSecondary }}>{f.desc}</p>
-                </motion.div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* ── Interactive Tools ── */}
-      <section
-        id="tools"
-        className="py-20"
-        style={{ background: C.bgWarm, borderTop: `1px solid ${C.borderLight}`, borderBottom: `1px solid ${C.borderLight}` }}
-      >
-        <div className="max-w-5xl mx-auto px-6">
-          <p className="text-xs font-medium tracking-widest uppercase mb-3" style={{ color: C.accent }}>
-            Try it yourself
-          </p>
-          <h2 className="text-2xl sm:text-3xl font-serif font-bold mb-10" style={{ color: C.text }}>
-            Explore the tools.
-          </h2>
-
-          <div className="grid md:grid-cols-2 gap-6">
-            <div
-                className="p-10 sm:p-14 rounded-2xl text-center"
-                style={{ background: "rgba(255,255,255,0.6)", border: `1px solid ${C.borderLight}` }}
-              >
-                <Camera size={28} style={{ color: C.primary }} className="mx-auto mb-5" />
-                <h3 className="text-xl font-serif font-bold mb-3" style={{ color: C.text }}>
-                  Skin Analysis
-                </h3>
-                <p className="text-sm max-w-md mx-auto mb-8 leading-relaxed" style={{ color: C.textSecondary }}>
-                  Upload a selfie during your consultation. We'll look at texture, tone, hydration,
-                  and visible concerns — then map it all back to ingredients that actually help.
-                </p>
-                <Button
-                  size="lg"
-                  className="text-sm font-medium text-white px-8"
-                  style={{ background: C.primary }}
-                  onClick={() => router.push("/sign-up")}
-                >
-                  Get started free
-                  <ArrowRight size={16} className="ml-2" />
-                </Button>
-            </div>
-            <div
-                className="p-10 sm:p-14 rounded-2xl text-center"
-                style={{ background: "rgba(255,255,255,0.6)", border: `1px solid ${C.borderLight}` }}
-              >
-                <Sliders size={28} style={{ color: C.primary }} className="mx-auto mb-5" />
-                <h3 className="text-xl font-serif font-bold mb-3" style={{ color: C.text }}>
-                  Daily Routine Builder
-                </h3>
-                <p className="text-sm max-w-md mx-auto mb-8 leading-relaxed" style={{ color: C.textSecondary }}>
-                  Build a morning and evening routine from real products, check ingredient conflicts, and track your daily progress.
-                </p>
-                <Button
-                  size="lg"
-                  className="text-sm font-medium text-white px-8"
-                  style={{ background: C.primary }}
-                  onClick={() => router.push(session?.user ? "/shop/routine" : "/sign-in?callbackUrl=/shop/routine")}
-                >
-                  Open Routine Builder
-                  <ArrowRight size={16} className="ml-2" />
-                </Button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── CTA ── */}
-      <section className="py-24">
-        <div className="max-w-5xl mx-auto px-6 text-center">
-          <h2
-            className="text-3xl sm:text-4xl font-serif font-bold mb-5 leading-tight"
-            style={{ color: C.text }}
-          >
-            Your skin deserves<br />
-            <span style={{ color: C.primary }}>something that works.</span>
-          </h2>
-          <p className="text-sm mb-8 max-w-md mx-auto leading-relaxed" style={{ color: C.textSecondary }}>
-            Five minutes. One photo. A routine built for your skin, not copied from a blog.
-          </p>
-          <Button
-            size="lg"
-            className="text-sm font-medium text-white px-10 h-12"
-            style={{ background: C.primary }}
-            onClick={() => router.push("/chat")}
-          >
-            Start my consultation
-            <ArrowRight size={16} className="ml-2" />
-          </Button>
-        </div>
-      </section>
-
-      {/* ── Lucent Shop ── */}
-      <section
-        id="shop"
-        className="py-20"
-        style={{ background: C.bgWarm, borderTop: `1px solid ${C.borderLight}`, borderBottom: `1px solid ${C.borderLight}` }}
-      >
-        <div className="max-w-5xl mx-auto px-6">
-          <div className="flex flex-col md:flex-row items-center gap-12">
-            <div className="flex-1">
-              <p className="text-xs font-medium tracking-widest uppercase mb-3" style={{ color: C.accent }}>
-                Lucent Shop
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-serif font-bold mb-5" style={{ color: C.text }}>
-                Products your skin<br />
-                <span style={{ color: C.primary }}>will actually love.</span>
-              </h2>
-              <p className="text-sm leading-relaxed mb-8 max-w-md" style={{ color: C.textSecondary }}>
-                Curated skincare products chosen by our AI based on your unique skin profile.
-                Every recommendation is backed by ingredient science — not marketing.
-              </p>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <Button
-                  size="lg"
-                  className="text-sm font-medium text-white px-8 h-12"
-                  style={{ background: C.primary }}
-                  onClick={() => router.push("/shop")}
-                >
-                  Browse the shop
-                  <ArrowRight size={16} className="ml-2" />
-                </Button>
-                <Button
-                  size="lg"
-                  variant="outline"
-                  className="text-sm h-12 px-8"
-                  style={{ borderColor: C.border, color: C.textSecondary }}
-                  onClick={() => router.push("/chat")}
-                >
-                  Get personalized picks
-                </Button>
+                  Small-batch serums, gentle cleansers, and barrier-support creams with every
+                  active concentration disclosed up front.
+                </motion.p>
               </div>
-            </div>
 
-            <div className="flex-1 grid grid-cols-2 gap-4">
-              {[
-                { icon: Leaf, title: "AI-Matched", desc: "Products selected for your skin type and concerns." },
-                { icon: FlaskConical, title: "Ingredient-First", desc: "Every product scored by what's inside, not the label." },
-                { icon: Shield, title: "Barrier Safe", desc: "We never recommend anything that compromises your skin." },
-                { icon: Zap, title: "Fast Delivery", desc: "Get your routine delivered to your door, hassle-free." },
-              ].map((item, i) => {
-                const Icon = item.icon;
-                return (
-                  <motion.div
-                    key={i}
-                    initial={{ opacity: 0, y: 12 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true }}
-                    transition={{ duration: 0.4, delay: i * 0.08 }}
-                    className="p-5 rounded-xl"
-                    style={{ background: "rgba(255,255,255,0.6)", border: `1px solid ${C.borderLight}` }}
+              {featuredProducts.length > 0 && (
+                <div className="mt-14 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                  {featuredProducts.map((product, idx) => (
+                    <EditorialProductCard
+                      key={product.id}
+                      product={product}
+                      aspect="5/7"
+                      index={idx}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <motion.div
+                initial={{ opacity: 0, y: 14 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: "some" }}
+                transition={{ duration: 0.55, delay: 0.12, ease: EXPO_EASE }}
+                className="mt-14 text-center"
+              >
+                <Link
+                  href="/shop"
+                  className="inline-flex items-center rounded-full bg-[#121817] px-6 py-2.5 text-[11px] font-medium text-white transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.02] hover:bg-[#121817]/88"
+                >
+                  See More Products
+                </Link>
+              </motion.div>
+            </div>
+          </section>
+
+          {/* 3. 50/50 Editorial Split — "More Than Skincare / It's Self-Care." */}
+          <EditorialSplitSection />
+
+          {/* 4. Your Daily Essentials (#F0FAFB, Sticky Left Column + 3x3 Grid) */}
+          <section
+            id="daily-essentials"
+            aria-label="Your Daily Essentials"
+            className="bg-[#F0FAFB] py-24 lg:py-32"
+          >
+            <div className="mx-auto max-w-[1280px] px-6">
+              <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
+                <div className="lg:col-span-4 lg:sticky lg:top-14 lg:self-start">
+                  <BlurRevealText
+                    as="h2"
+                    className="text-[clamp(32px,3.4vw,46px)] font-normal tracking-[-0.025em] leading-[1.02] text-[#121817]"
                   >
-                    <Icon size={18} style={{ color: C.primary }} className="mb-2" />
-                    <h3 className="text-sm font-bold mb-1" style={{ color: C.text }}>{item.title}</h3>
-                    <p className="text-xs leading-relaxed" style={{ color: C.textSecondary }}>{item.desc}</p>
-                  </motion.div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </section>
+                    Your Daily
+                    <br />
+                    <span className="font-serif italic text-[1.08em] leading-[0.94]">
+                      Essentials.
+                    </span>
+                  </BlurRevealText>
 
-      {/* ── Footer ── */}
-      <footer
-        className="py-10 px-6"
-        style={{ borderTop: `1px solid ${C.borderLight}`, background: C.bgWarm }}
-      >
-        <div className="max-w-5xl mx-auto">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
-            <div className="md:col-span-1">
-              <div className="flex items-center gap-2 mb-3" onClick={() => router.push("/")} style={{ cursor: "pointer" }}>
-              <img
-                src="/logo.jpeg"
-                alt="Lucent"
-                className="h-6 w-auto object-contain"
-              />
-                <span className="font-serif text-base font-bold" style={{ color: C.text }}>Lucent</span>
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: C.textMuted }}>
-                Skincare guidance grounded in ingredient science. Built in Nepal.
-              </p>
-            </div>
+                  <motion.p
+                    initial={{ opacity: 0, y: 14 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: "some" }}
+                    transition={{ duration: 0.55, delay: 0.08, ease: EXPO_EASE }}
+                    className="mt-4 max-w-[270px] text-[11px] leading-[1.6] text-[#6E7775]"
+                  >
+                    Layer cleansers, targeted serums, and daily SPF with automatic AM/PM conflict
+                    protection.
+                  </motion.p>
 
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider mb-3" style={{ color: C.text }}>Product</h4>
-              <ul className="space-y-2">
-                {[
-                  { label: "Skin Analysis", href: "/chat" },
-                  { label: "Skincare Chat", href: "/chat" },
-                  { label: "Routine Builder", href: "/shop/routine" },
-                  { label: "Ingredient Checker", href: "/chat" },
-                ].map((item) => (
-                  <li key={item.label}>
-                    <Link href={item.href} className="text-xs transition-colors duration-200 hover:underline" style={{ color: C.textSecondary }}>
-                      {item.label}
+                  <motion.div
+                    initial={{ opacity: 0, y: 14 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, amount: "some" }}
+                    transition={{ duration: 0.55, delay: 0.14, ease: EXPO_EASE }}
+                    className="mt-7"
+                  >
+                    <Link
+                      href="/shop/routine"
+                      className="inline-flex items-center rounded-full bg-[#121817] px-6 py-2.5 text-[11px] font-medium text-white transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.02] hover:bg-[#121817]/88"
+                    >
+                      Build Your Routine
                     </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
+                  </motion.div>
+                </div>
 
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider mb-3" style={{ color: C.text }}>Company</h4>
-              <ul className="space-y-2">
-                {["About", "Blog", "Careers", "Contact"].map((item) => (
-                  <li key={item}>
-                    <a href="#" className="text-xs transition-colors duration-200" style={{ color: C.textSecondary }}
-                      onMouseEnter={(e) => (e.currentTarget.style.color = C.primary)}
-                      onMouseLeave={(e) => (e.currentTarget.style.color = C.textSecondary)}
-                    >{item}</a>
-                  </li>
-                ))}
-              </ul>
-            </div>
+                <div className="lg:col-span-8">
+                  <div className="grid grid-cols-1 gap-x-4 gap-y-7 sm:grid-cols-2 md:grid-cols-3">
+                    {essentialsList.map((product, idx) => (
+                      <EditorialProductCard
+                        key={`essential-${product.id}`}
+                        product={product}
+                        aspect="5/6"
+                        index={idx}
+                      />
+                    ))}
 
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider mb-3" style={{ color: C.text }}>Legal</h4>
-              <ul className="space-y-2">
-                {["Privacy Policy", "Terms of Service", "Disclaimer"].map((item) => (
-                  <li key={item}>
-                    <a href="#" className="text-xs transition-colors duration-200" style={{ color: C.textSecondary }}
-                      onMouseEnter={(e) => (e.currentTarget.style.color = C.primary)}
-                      onMouseLeave={(e) => (e.currentTarget.style.color = C.textSecondary)}
-                    >{item}</a>
-                  </li>
-                ))}
-              </ul>
+                    {fallbackCards.map((item, idx) => (
+                      <motion.article
+                        key={`fallback-${idx}`}
+                        initial={{ opacity: 0, y: 22 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: "some" }}
+                        transition={{
+                          duration: 0.6,
+                          delay: Math.min((idx % 3) * 0.08, 0.2),
+                          ease: EXPO_EASE,
+                        }}
+                        className="group rounded-none"
+                      >
+                        <Link href={item.href} className="block">
+                          <div className="relative aspect-[5/6] w-full overflow-hidden rounded-none bg-[#E6ECEC]">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={item.image}
+                              alt={item.title}
+                              loading="lazy"
+                              className="size-full object-cover transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+                            />
+                          </div>
+                          <div className="mt-3.5 text-left">
+                            <h3 className="text-[14px] font-medium leading-[1.3] text-[#121817]">
+                              {item.title}
+                            </h3>
+                            <p className="mt-1 text-[11px] leading-[1.35] text-[#6E7775]">
+                              {item.subtitle}
+                            </p>
+                          </div>
+                        </Link>
+                      </motion.article>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
+          </section>
 
-          <div className="pt-6 flex flex-col md:flex-row items-center justify-between gap-3" style={{ borderTop: `1px solid ${C.borderLight}` }}>
-            <p className="text-xs" style={{ color: C.textMuted }}>
-              &copy; {new Date().getFullYear()} Lucent. All rights reserved.
-            </p>
-            <div className="flex gap-5">
-              {["Privacy", "Terms", "Contact"].map((item) => (
-                <a key={item} href="#" className="text-xs transition-colors duration-200" style={{ color: C.textSecondary }}
-                  onMouseEnter={(e) => (e.currentTarget.style.color = C.primary)}
-                  onMouseLeave={(e) => (e.currentTarget.style.color = C.textSecondary)}
-                >{item}</a>
-              ))}
-            </div>
-          </div>
-        </div>
-      </footer>
+          {/* 5. Masked Scroll-Zoom Reveal — "Smart Skin Checking, Smarter Care." */}
+          <MaskedBottleReveal />
 
-      {session && (
-        <UserProfileModal isOpen={profileOpen} onClose={() => setProfileOpen(false)} user={session.user} />
-      )}
-    </div>
+          {/* 6. AI-Powered Insights Panel (#1C332E Deep Teal + Botanical Edge Art) */}
+          <AiInsightsBand />
+
+          {/* 7. What Makes Us Different? (#0B0D0C Pinned Horizontal Columns + Always-Visible Photos) */}
+          <WhatMakesDifferent />
+
+          {/* 8. Formulation Charter & Verified Apothecaries (#F0FAFB) */}
+          <FormulationCharterSection verifiedShops={verifiedShops} />
+
+          {/* 9. Community Voices Marquee (#0B0D0C) */}
+          <CommunityMarquee />
+        </main>
+
+        {/* 10. Footer CTA + Giant Interactive Wordmark (#F0FAFB) */}
+        <EditorialFooter />
+      </div>
+    </SmoothScrollProvider>
   );
 }
