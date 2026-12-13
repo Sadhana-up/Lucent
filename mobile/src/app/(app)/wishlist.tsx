@@ -6,10 +6,8 @@ import {
   Image,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,31 +15,49 @@ import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../components/lucent/theme';
+import { ErrorState } from '../../components/lucent/ui';
 import { api, formatCurrency, resolveImageUrl } from '../../lib/api';
-import { authClient } from '../../lib/auth-client';
 import { WishlistItem } from '../../lib/types';
 
 export default function WishlistScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { data: session } = authClient.useSession();
 
   const [items, setItems] = useState<WishlistItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(async () => {
-    const res = await api.getWishlist();
-    if (res.data) setItems(res.data);
-    setLoading(false);
-    setRefreshing(false);
+    try {
+      const res = await api.getWishlist();
+      if (res.data) setItems(res.data);
+      setLoadError(res.error || '');
+    } catch {
+      setLoadError('Could not load your wishlist. Check your connection.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/dashboard');
+  };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    void load();
+  }, [load]);
 
   const handleRemove = async (productId: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const res = await api.toggleWishlist(productId);
+    if (res.error) {
+      Alert.alert('Could not update wishlist', res.error);
+      return;
+    }
     if (res.data) {
       setItems((prev) => prev.filter((i) => i.productId !== productId));
     }
@@ -59,7 +75,7 @@ export default function WishlistScreen() {
     <View style={[s.root, { paddingTop: insets.top }]}>
       {/* Header */}
       <View style={s.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10} style={s.backBtn}>
+        <Pressable onPress={goBack} hitSlop={10} style={s.backBtn}>
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
@@ -68,7 +84,17 @@ export default function WishlistScreen() {
         </View>
       </View>
 
-      {items.length === 0 ? (
+      {loadError && items.length === 0 ? (
+        <ErrorState
+          style={{ flex: 1 }}
+          title="Could not load wishlist"
+          message={loadError}
+          onRetry={() => {
+            setLoading(true);
+            void load();
+          }}
+        />
+      ) : items.length === 0 ? (
         <View style={s.empty}>
           <View style={s.emptyIconBox}>
             <Feather name="heart" size={34} color={C.sage} />

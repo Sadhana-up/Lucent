@@ -3,7 +3,8 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  Modal,
+  Keyboard,
+  KeyboardAvoidingView,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,9 +18,9 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
-import { Logo } from '../../../components/lucent/ui';
+import { ErrorState, Logo } from '../../../components/lucent/ui';
+import { BottomSheetModal } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
-import { authClient } from '../../../lib/auth-client';
 import { useCart } from '../../../lib/cart-context';
 import { Category, Product, ProductImage } from '../../../lib/types';
 
@@ -43,12 +44,12 @@ export default function ShopCatalogueScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { addToCart, totalCount } = useCart();
-  const { data: session } = authClient.useSession();
 
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [unreadCount, setUnreadCount] = useState(0);
 
   // Filters state
@@ -73,7 +74,7 @@ export default function ShopCatalogueScreen() {
 
       if (catRes.data) setCategories(catRes.data);
       if (prodRes.data) {
-        let prods = [...prodRes.data];
+        const prods = [...prodRes.data];
         if (sortBy === 'price_low') {
           prods.sort((a, b) => a.price - b.price);
         } else if (sortBy === 'price_high') {
@@ -83,8 +84,10 @@ export default function ShopCatalogueScreen() {
         }
         setProducts(prods);
       }
+      setLoadError(prodRes.error || catRes.error || '');
     } catch (e) {
       console.error('Error loading catalogue:', e);
+      setLoadError('Could not load formulations. Check your connection.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -222,7 +225,7 @@ export default function ShopCatalogueScreen() {
   };
 
   return (
-    <View style={[s.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       {/* Top Header */}
       <View style={s.header}>
         <Logo size={28} />
@@ -272,9 +275,11 @@ export default function ShopCatalogueScreen() {
             value={search}
             onChangeText={setSearch}
             returnKeyType="search"
+            onSubmitEditing={() => Keyboard.dismiss()}
+            autoCorrect={false}
           />
           {search.length > 0 && (
-            <Pressable onPress={() => setSearch('')} hitSlop={8}>
+            <Pressable onPress={() => setSearch('')} hitSlop={12} accessibilityLabel="Clear search">
               <Feather name="x" size={16} color={C.muted} />
             </Pressable>
           )}
@@ -345,6 +350,16 @@ export default function ShopCatalogueScreen() {
           <ActivityIndicator size="large" color={C.sage} />
           <Text style={s.loadingText}>Curating botanical formulations...</Text>
         </View>
+      ) : loadError && products.length === 0 ? (
+        <ErrorState
+          style={{ flex: 1 }}
+          title="Could not load formulations"
+          message={loadError}
+          onRetry={() => {
+            setLoading(true);
+            void loadData();
+          }}
+        />
       ) : (
         <FlatList
           data={products}
@@ -354,6 +369,8 @@ export default function ShopCatalogueScreen() {
           columnWrapperStyle={s.columnWrapper}
           contentContainerStyle={s.gridContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -394,14 +411,11 @@ export default function ShopCatalogueScreen() {
       )}
 
       {/* Filter Modal */}
-      <Modal
+      <BottomSheetModal
         visible={filterModalOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setFilterModalOpen(false)}
+        onClose={() => setFilterModalOpen(false)}
+        contentStyle={s.modalCard}
       >
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 16 }]}>
             <View style={s.modalHeader}>
               <Text style={s.modalTitle}>Refine Formulations</Text>
               <Pressable
@@ -413,7 +427,7 @@ export default function ShopCatalogueScreen() {
               </Pressable>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ flexShrink: 1 }}>
               {/* Skin Type Filter */}
               <Text style={s.filterSectionTitle}>SKIN PROFILE</Text>
               <View style={s.pillRow}>
@@ -488,10 +502,8 @@ export default function ShopCatalogueScreen() {
                 <Text style={s.modalApplyText}>Show Formulations</Text>
               </Pressable>
             </View>
-          </View>
-        </View>
-      </Modal>
-    </View>
+      </BottomSheetModal>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -854,11 +866,6 @@ const s = StyleSheet.create({
     fontFamily: F.sans,
     fontSize: 13,
     fontWeight: '600',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
   },
   modalCard: {
     backgroundColor: '#FFFFFF',

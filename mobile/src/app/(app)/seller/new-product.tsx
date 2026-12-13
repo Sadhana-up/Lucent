@@ -4,7 +4,6 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +17,7 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, resolveImageUrl } from '../../../lib/api';
 import { Category } from '../../../lib/types';
 
@@ -94,6 +94,7 @@ export default function NewProductScreen() {
   };
 
   const handleSave = async () => {
+    if (saving) return;
     setError('');
     if (!title.trim() || !description.trim() || !price.trim()) {
       setError('Title, description, and price are required.');
@@ -134,7 +135,8 @@ export default function NewProductScreen() {
       }
 
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      router.back();
+      if (router.canGoBack()) router.back();
+      else router.replace('/(app)/(tabs)/dashboard');
     } catch (e: any) {
       setError(e?.message || 'Failed to create formulation.');
     } finally {
@@ -143,12 +145,13 @@ export default function NewProductScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={[s.root, { paddingTop: insets.top }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       <View style={s.header}>
-        <Pressable style={s.backBtn} onPress={() => router.back()} hitSlop={10}>
+        <Pressable
+          style={s.backBtn}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/dashboard'))}
+          hitSlop={10}
+        >
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
@@ -157,7 +160,7 @@ export default function NewProductScreen() {
         </View>
       </View>
 
-      <ScrollView
+      <KeyboardAwareScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 40 }}
       >
@@ -341,7 +344,7 @@ export default function NewProductScreen() {
             </Text>
           )}
         </Pressable>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </KeyboardAvoidingView>
   );
 }

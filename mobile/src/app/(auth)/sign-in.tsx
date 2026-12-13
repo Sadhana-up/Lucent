@@ -1,11 +1,13 @@
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, Pressable, Text, View } from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import {
   AuthFooter, AuthShell, Button, Divider, ErrorNote, Field, GoogleMark,
 } from '../../components/lucent/ui';
 import { useBallNav } from '../../components/lucent/transition';
 import { C, F } from '../../components/lucent/theme';
 import { authClient } from '../../lib/auth-client';
+import { isAppleSignInAvailable, signInWithApple } from '../../lib/apple-auth';
 
 export default function SignIn() {
   const nav = useBallNav();
@@ -13,10 +15,16 @@ export default function SignIn() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    void isAppleSignInAvailable().then(setAppleAvailable);
+  }, []);
 
   const emailOk = /^\S+@\S+\.\S+$/.test(email.trim());
 
   const submit = async () => {
+    if (loading) return;
     setError('');
     if (!emailOk || !password) {
       setError('Enter a valid email and your password.');
@@ -38,6 +46,7 @@ export default function SignIn() {
   };
 
   const google = async () => {
+    if (loading) return;
     setError('');
     setLoading(true);
     const { error } = await authClient.signIn.social({
@@ -51,6 +60,20 @@ export default function SignIn() {
       return;
     }
     // On native, signIn.social does not navigate for you.
+    nav.replace('/(app)/home', { dir: 1 });
+  };
+
+  const apple = async () => {
+    if (loading) return;
+    setError('');
+    setLoading(true);
+    const result = await signInWithApple();
+    setLoading(false);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    if (result.cancelled) return;
     nav.replace('/(app)/home', { dir: 1 });
   };
 
@@ -74,6 +97,7 @@ export default function SignIn() {
         <Field
           label="Password" icon="lock" secure value={password} onChangeText={setPassword}
           placeholder="Your password" autoCapitalize="none" autoComplete="password" textContentType="password"
+          returnKeyType="go" onSubmitEditing={() => void submit()}
         />
         <Pressable
           onPress={(e) => nav.push('/(auth)/forgot-password', { dir: 1, y: e.nativeEvent.pageY })}
@@ -88,7 +112,19 @@ export default function SignIn() {
       <View style={{ gap: 18 }}>
         <Button label="Sign in" arrow loading={loading} onPress={submit} />
         <Divider text="OR" />
-        <Button label="Continue with Google" variant="outline" icon={<GoogleMark />} onPress={google} />
+        <Button
+          label="Continue with Google" variant="outline" icon={<GoogleMark />}
+          onPress={google} disabled={loading}
+        />
+        {appleAvailable && Platform.OS === 'ios' && (
+          <AppleAuthentication.AppleAuthenticationButton
+            buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+            buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+            cornerRadius={16}
+            style={{ width: '100%', height: 52 }}
+            onPress={() => void apple()}
+          />
+        )}
       </View>
     </AuthShell>
   );

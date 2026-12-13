@@ -2,14 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Dimensions,
   Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -17,20 +16,23 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { ErrorState } from '../../../components/lucent/ui';
+import { BottomSheetModal, KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { useCart } from '../../../lib/cart-context';
 import { Product, ProductImage, Review } from '../../../lib/types';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-
 export default function ProductDetailScreen() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
+  const { width: SCREEN_WIDTH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { addToCart, totalCount } = useCart();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [addedToast, setAddedToast] = useState(false);
@@ -44,13 +46,24 @@ export default function ProductDetailScreen() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
+    let alive = true;
     async function loadProduct() {
-      if (!slug) return;
+      if (!slug) {
+        setLoadError('Missing product reference.');
+        setLoading(false);
+        return;
+      }
+      setLoadError('');
       try {
         const [res, wishRes] = await Promise.all([
           api.getProduct(slug),
           api.getWishlist(1, 100),
         ]);
+        if (!alive) return;
+        if (res.error) {
+          setLoadError(res.error);
+          return;
+        }
         if (res.data) {
           setProduct(res.data);
           if (wishRes.data) {
@@ -59,12 +72,21 @@ export default function ProductDetailScreen() {
         }
       } catch (e) {
         console.error('Failed to load product:', e);
+        if (alive) setLoadError('Could not load this formulation. Check your connection.');
       } finally {
-        setLoading(false);
+        if (alive) setLoading(false);
       }
     }
-    loadProduct();
-  }, [slug]);
+    void loadProduct();
+    return () => {
+      alive = false;
+    };
+  }, [slug, reloadKey]);
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)');
+  };
 
   const handleToggleWishlist = async () => {
     if (!product || togglingWishlist) return;
@@ -91,7 +113,7 @@ export default function ProductDetailScreen() {
   };
 
   const handleSubmitReview = async () => {
-    if (!product) return;
+    if (!product || submittingReview) return;
     setSubmittingReview(true);
     try {
       const res = await api.submitReview(product.slug, {
@@ -128,11 +150,29 @@ export default function ProductDetailScreen() {
   if (!product) {
     return (
       <View style={[s.centerBox, { paddingTop: insets.top }]}>
-        <Feather name="alert-circle" size={40} color={C.danger} />
-        <Text style={s.errorTitle}>Formulation Not Found</Text>
-        <Pressable style={s.backHomeBtn} onPress={() => router.back()}>
-          <Text style={s.backHomeText}>Return to Catalogue</Text>
-        </Pressable>
+        {loadError ? (
+          <>
+            <ErrorState
+              title="Could not load formulation"
+              message={loadError}
+              onRetry={() => {
+                setLoading(true);
+                setReloadKey((k) => k + 1);
+              }}
+            />
+            <Pressable style={s.backHomeBtn} onPress={goBack}>
+              <Text style={s.backHomeText}>Return to Catalogue</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <Feather name="alert-circle" size={40} color={C.danger} />
+            <Text style={s.errorTitle}>Formulation Not Found</Text>
+            <Pressable style={s.backHomeBtn} onPress={goBack}>
+              <Text style={s.backHomeText}>Return to Catalogue</Text>
+            </Pressable>
+          </>
+        )}
       </View>
     );
   }
@@ -150,7 +190,7 @@ export default function ProductDetailScreen() {
       <View style={[s.topBar, { top: insets.top + 8 }]}>
         <Pressable
           style={s.topBarBtn}
-          onPress={() => router.back()}
+          onPress={goBack}
           hitSlop={10}
         >
           <Feather name="arrow-left" size={20} color={C.ink} />
@@ -188,7 +228,12 @@ export default function ProductDetailScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
       >
         {/* Image Gallery */}
-        <View style={s.galleryBox}>
+        <View
+          style={[
+            s.galleryBox,
+            { width: SCREEN_WIDTH, height: SCREEN_WIDTH * 0.95 },
+          ]}
+        >
           {images.length > 0 ? (
             <ScrollView
               horizontal
@@ -204,13 +249,21 @@ export default function ProductDetailScreen() {
                 <Image
                   key={img.id}
                   source={{ uri: resolveImageUrl(img.url) }}
-                  style={s.galleryImage}
+                  style={[
+                    s.galleryImage,
+                    { width: SCREEN_WIDTH, height: SCREEN_WIDTH * 0.95 },
+                  ]}
                   resizeMode="cover"
                 />
               ))}
             </ScrollView>
           ) : (
-            <View style={s.galleryFallback}>
+            <View
+              style={[
+                s.galleryFallback,
+                { width: SCREEN_WIDTH, height: SCREEN_WIDTH * 0.95 },
+              ]}
+            >
               <Feather name="droplet" size={48} color={C.sage} />
             </View>
           )}
@@ -357,6 +410,7 @@ export default function ProductDetailScreen() {
               <Text style={s.sectionTitle}>COMMUNITY VERIFICATIONS</Text>
               <Pressable
                 style={s.writeReviewBtn}
+                hitSlop={10}
                 onPress={() => setReviewModalOpen(true)}
               >
                 <Feather name="edit-2" size={12} color={C.sage} />
@@ -415,16 +469,20 @@ export default function ProductDetailScreen() {
         <View style={s.qtyControl}>
           <Pressable
             style={s.qtyBtn}
+            hitSlop={6}
             onPress={() => setQuantity(Math.max(1, quantity - 1))}
             disabled={quantity <= 1}
+            accessibilityLabel="Decrease quantity"
           >
             <Feather name="minus" size={15} color={quantity <= 1 ? C.muted : C.ink} />
           </Pressable>
           <Text style={s.qtyText}>{quantity}</Text>
           <Pressable
             style={s.qtyBtn}
+            hitSlop={6}
             onPress={() => setQuantity(Math.min(Math.max(1, product.stock), quantity + 1))}
             disabled={quantity >= product.stock}
+            accessibilityLabel="Increase quantity"
           >
             <Feather name="plus" size={15} color={quantity >= product.stock ? C.muted : C.ink} />
           </Pressable>
@@ -446,63 +504,61 @@ export default function ProductDetailScreen() {
       </View>
 
       {/* Write Review Modal */}
-      <Modal
+      <BottomSheetModal
         visible={reviewModalOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setReviewModalOpen(false)}
+        onClose={() => setReviewModalOpen(false)}
+        contentStyle={s.modalCard}
       >
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 16 }]}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>Share Your Review</Text>
-              <Pressable onPress={() => setReviewModalOpen(false)}>
-                <Feather name="x" size={20} color={C.ink} />
-              </Pressable>
-            </View>
-
-            <Text style={s.ratingSelectLabel}>Select Rating</Text>
-            <View style={s.ratingSelectRow}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Pressable
-                  key={star}
-                  onPress={() => setReviewRating(star)}
-                  style={{ padding: 6 }}
-                >
-                  <Feather
-                    name="star"
-                    size={30}
-                    color={star <= reviewRating ? '#E59819' : '#D1D5DB'}
-                  />
-                </Pressable>
-              ))}
-            </View>
-
-            <Text style={s.commentLabel}>Your Experience (Optional)</Text>
-            <TextInput
-              style={s.commentInput}
-              multiline
-              numberOfLines={4}
-              placeholder="Tell others how this formulation felt on your skin..."
-              placeholderTextColor="#9EA3AF"
-              value={reviewComment}
-              onChangeText={setReviewComment}
-            />
-
-            <Pressable
-              style={[s.submitReviewBtn, submittingReview && { opacity: 0.7 }]}
-              disabled={submittingReview}
-              onPress={handleSubmitReview}
-            >
-              {submittingReview ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={s.submitReviewText}>Submit Verification</Text>
-              )}
-            </Pressable>
-          </View>
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Share Your Review</Text>
+          <Pressable onPress={() => setReviewModalOpen(false)} hitSlop={12}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
         </View>
-      </Modal>
+
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.ratingSelectLabel}>Select Rating</Text>
+          <View style={s.ratingSelectRow}>
+            {[1, 2, 3, 4, 5].map((star) => (
+              <Pressable
+                key={star}
+                onPress={() => setReviewRating(star)}
+                style={{ padding: 7 }}
+                accessibilityLabel={`${star} star${star > 1 ? 's' : ''}`}
+              >
+                <Feather
+                  name="star"
+                  size={30}
+                  color={star <= reviewRating ? '#E59819' : '#D1D5DB'}
+                />
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={s.commentLabel}>Your Experience (Optional)</Text>
+          <TextInput
+            style={s.commentInput}
+            multiline
+            numberOfLines={4}
+            placeholder="Tell others how this formulation felt on your skin..."
+            placeholderTextColor="#9EA3AF"
+            value={reviewComment}
+            onChangeText={setReviewComment}
+          />
+        </KeyboardAwareScrollView>
+
+        <Pressable
+          style={[s.submitReviewBtn, submittingReview && { opacity: 0.7 }]}
+          disabled={submittingReview}
+          onPress={handleSubmitReview}
+        >
+          {submittingReview ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={s.submitReviewText}>Submit Verification</Text>
+          )}
+        </Pressable>
+      </BottomSheetModal>
     </View>
   );
 }
@@ -553,18 +609,11 @@ const s = StyleSheet.create({
     fontWeight: '700',
   },
   galleryBox: {
-    width: SCREEN_WIDTH,
-    height: SCREEN_WIDTH * 0.95,
     backgroundColor: '#F3EFEA',
     position: 'relative',
   },
-  galleryImage: {
-    width: SCREEN_WIDTH,
-    height: SCREEN_WIDTH * 0.95,
-  },
+  galleryImage: {},
   galleryFallback: {
-    width: SCREEN_WIDTH,
-    height: SCREEN_WIDTH * 0.95,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -951,11 +1000,6 @@ const s = StyleSheet.create({
     fontFamily: F.sans,
     fontSize: 13,
     fontWeight: '600',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
   },
   modalCard: {
     backgroundColor: '#FFFFFF',

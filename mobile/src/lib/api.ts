@@ -154,6 +154,7 @@ export const api = {
     skinType?: string;
     skinConcerns?: string;
     onboardingCompleted?: boolean;
+    onboardingSkipped?: boolean;
     name?: string;
     image?: string;
   }) {
@@ -722,8 +723,8 @@ export const api = {
 
       return { error: streamError };
     } catch (err) {
-      console.error('API Error [/api/chat]:', err);
-      return { error: err instanceof Error ? err.message : 'Network request failed' };
+      console.error('API Error [/api/chat]:', err instanceof Error ? err.name : 'unknown');
+      return { error: 'The connection was interrupted. Please try again.' };
     }
   },
 };

@@ -28,8 +28,12 @@ export default function AppLayout() {
       return;
     }
 
-    // Customers who haven't completed onboarding get redirected
-    if (role === 'customer' && user?.onboardingCompleted === false) {
+    // Customers who haven't completed (or explicitly skipped) onboarding get redirected
+    if (
+      role === 'customer' &&
+      user?.onboardingCompleted !== true &&
+      user?.onboardingSkipped !== true
+    ) {
       router.replace('/(app)/onboarding');
     }
   }, [data, isPending, router]);
@@ -61,7 +65,6 @@ export default function AppLayout() {
         <Stack.Screen name="seller/edit-product" options={{ headerShown: false }} />
         <Stack.Screen name="seller/orders" options={{ headerShown: false }} />
         <Stack.Screen name="seller/profile" options={{ headerShown: false }} />
-        <Stack.Screen name="admin/index" options={{ headerShown: false }} />
       </Stack>
       <ImpersonationBanner />
     </View>

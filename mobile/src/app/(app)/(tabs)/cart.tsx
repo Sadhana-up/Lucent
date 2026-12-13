@@ -5,7 +5,6 @@ import {
   Image,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -18,6 +17,7 @@ import * as Location from 'expo-location';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { DeliveryMap } from '../../../components/lucent/delivery-map';
+import { BottomSheetModal, KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import {
   DeliveryLocation,
@@ -184,6 +184,7 @@ export default function CartScreen() {
   };
 
   const handlePlaceOrder = async () => {
+    if (loading) return;
     setErrorMessage('');
     if (!address.trim()) {
       setErrorMessage('Please enter your delivery address in Nepal.');
@@ -195,13 +196,15 @@ export default function CartScreen() {
     }
 
     // Format phone to match Nepali format +977-98XXXXXXXX or 98XXXXXXXX
-    const cleanPhone = phone.replace(/[^0-9]/g, '');
-    let finalPhone = phone.trim();
-    if (cleanPhone.length === 10 && cleanPhone.startsWith('98')) {
-      finalPhone = `+977-${cleanPhone}`;
-    } else if (cleanPhone.length === 10 && (cleanPhone.startsWith('97') || cleanPhone.startsWith('98'))) {
-      finalPhone = `+977-${cleanPhone}`;
+    let cleanPhone = phone.replace(/[^0-9]/g, '');
+    if (cleanPhone.length === 13 && cleanPhone.startsWith('977')) {
+      cleanPhone = cleanPhone.slice(3);
     }
+    if (!/^(97|98)\d{8}$/.test(cleanPhone)) {
+      setErrorMessage('Enter a valid 10-digit Nepal mobile number (e.g. 98XXXXXXXX).');
+      return;
+    }
+    const finalPhone = `+977-${cleanPhone}`;
 
     setLoading(true);
     if (!idempotencyKeyRef.current) {
@@ -267,7 +270,9 @@ export default function CartScreen() {
               {item.title}
             </Text>
             <Pressable
-              hitSlop={10}
+              hitSlop={14}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${item.title} from cart`}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 removeFromCart(item.productId);
@@ -289,6 +294,9 @@ export default function CartScreen() {
             <View style={s.qtyControl}>
               <Pressable
                 style={s.qtyBtn}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease quantity"
                 onPress={() => updateQuantity(item.productId, item.quantity - 1)}
               >
                 <Feather name="minus" size={13} color={C.ink} />
@@ -296,6 +304,9 @@ export default function CartScreen() {
               <Text style={s.qtyValue}>{item.quantity}</Text>
               <Pressable
                 style={s.qtyBtn}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Increase quantity"
                 onPress={() => updateQuantity(item.productId, item.quantity + 1)}
               >
                 <Feather name="plus" size={13} color={C.ink} />
@@ -326,7 +337,7 @@ export default function CartScreen() {
           </Text>
           <Pressable
             style={s.exploreBtn}
-            onPress={() => router.push('/(app)/(tabs)')}
+            onPress={() => router.replace('/(app)/(tabs)')}
           >
             <Text style={s.exploreBtnText}>Explore Formulations</Text>
           </Pressable>
@@ -364,7 +375,7 @@ export default function CartScreen() {
           />
 
           {/* Bottom Checkout CTA */}
-          <View style={[s.checkoutBar, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+          <View style={s.checkoutBar}>
             <View>
               <Text style={s.barTotalLabel}>Total Amount</Text>
               <Text style={s.barTotalValue}>{formatCurrency(grandTotal)}</Text>
@@ -374,6 +385,7 @@ export default function CartScreen() {
               style={s.checkoutBtn}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                setErrorMessage('');
                 setCheckoutOpen(true);
               }}
             >
@@ -385,28 +397,26 @@ export default function CartScreen() {
       )}
 
       {/* Checkout Modal */}
-      <Modal
+      <BottomSheetModal
         visible={checkoutOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setCheckoutOpen(false)}
+        onClose={() => setCheckoutOpen(false)}
+        contentStyle={s.modalCard}
       >
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 16 }]}>
             <View style={s.modalHeader}>
               <Text style={s.modalTitle}>Apothecary Checkout</Text>
               <Pressable
                 onPress={() => setCheckoutOpen(false)}
                 hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Close checkout"
               >
                 <Feather name="x" size={20} color={C.ink} />
               </Pressable>
             </View>
 
-            <ScrollView
+            <KeyboardAwareScrollView
               showsVerticalScrollIndicator={false}
-              style={{ maxHeight: 440 }}
-              keyboardShouldPersistTaps="handled"
+              style={{ flexShrink: 1 }}
               nestedScrollEnabled
             >
               {/* Delivery Map */}
@@ -548,14 +558,14 @@ export default function CartScreen() {
               <Text style={s.phoneHint}>
                 Online payment is not available during launch.
               </Text>
+            </KeyboardAwareScrollView>
 
-              {errorMessage ? (
-                <View style={s.errorBox}>
-                  <Feather name="alert-circle" size={15} color={C.danger} />
-                  <Text style={s.errorText}>{errorMessage}</Text>
-                </View>
-              ) : null}
-            </ScrollView>
+            {errorMessage ? (
+              <View style={s.errorBox}>
+                <Feather name="alert-circle" size={15} color={C.danger} />
+                <Text style={s.errorText}>{errorMessage}</Text>
+              </View>
+            ) : null}
 
             <Pressable
               style={[s.confirmBtn, loading && { opacity: 0.7 }]}
@@ -570,9 +580,7 @@ export default function CartScreen() {
                 </Text>
               )}
             </Pressable>
-          </View>
-        </View>
-      </Modal>
+      </BottomSheetModal>
 
       {/* Full-screen map picker (scroll-free, so panning and pin dragging work) */}
       <Modal
@@ -723,8 +731,8 @@ const s = StyleSheet.create({
     paddingHorizontal: 4,
   },
   qtyBtn: {
-    width: 24,
-    height: 24,
+    width: 32,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -802,6 +810,7 @@ const s = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 12,
+    paddingBottom: 14,
   },
   barTotalLabel: {
     fontFamily: F.sansRegular,
@@ -869,11 +878,6 @@ const s = StyleSheet.create({
     fontFamily: F.sans,
     fontSize: 14,
     fontWeight: '600',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
   },
   modalCard: {
     backgroundColor: '#FFFFFF',

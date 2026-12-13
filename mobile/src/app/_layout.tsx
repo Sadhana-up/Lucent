@@ -24,7 +24,8 @@ SplashScreen.setOptions({ duration: 220, fade: true });
 let consumedThisColdStart = false;
 
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts(FONT_MAP);
+  const [fontsLoaded, fontError] = useFonts(FONT_MAP);
+  const fontsReady = fontsLoaded || Boolean(fontError);
   const [showSplash, setShowSplash] = useState(() => !consumedThisColdStart);
   const [appReady, setAppReady] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
@@ -40,12 +41,12 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (!fontsLoaded) return;
+    if (!fontsReady) return;
     void SplashScreen.hideAsync();
     setAppReady(true);
-  }, [fontsLoaded]);
+  }, [fontsReady]);
 
-  if (!fontsLoaded || motion === null) return (
+  if (!fontsReady || motion === null) return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.night }]} />
   );
 

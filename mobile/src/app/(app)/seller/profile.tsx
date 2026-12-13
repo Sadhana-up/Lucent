@@ -4,9 +4,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -18,6 +16,8 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { ErrorState } from '../../../components/lucent/ui';
+import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, resolveImageUrl } from '../../../lib/api';
 import { SellerProfile } from '../../../lib/types';
 
@@ -28,6 +28,8 @@ export default function SellerProfileScreen() {
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<ImageKind | null>(null);
   const [profile, setProfile] = useState<SellerProfile | null>(null);
@@ -42,25 +44,33 @@ export default function SellerProfileScreen() {
 
   useEffect(() => {
     let mounted = true;
-    api.getSellerProfile().then((res) => {
-      if (!mounted) return;
-      if (res.data) {
-        setProfile(res.data);
-        setStoreName(res.data.storeName || '');
-        setBio(res.data.bio || '');
-        setContactEmail(res.data.contactEmail || '');
-        setPhone(res.data.phone || '');
-        setLogo(res.data.logo || '');
-        setBanner(res.data.banner || '');
-      } else if (res.error) {
-        setError(res.error);
-      }
-      setLoading(false);
-    });
+    api
+      .getSellerProfile()
+      .then((res) => {
+        if (!mounted) return;
+        if (res.data) {
+          setProfile(res.data);
+          setStoreName(res.data.storeName || '');
+          setBio(res.data.bio || '');
+          setContactEmail(res.data.contactEmail || '');
+          setPhone(res.data.phone || '');
+          setLogo(res.data.logo || '');
+          setBanner(res.data.banner || '');
+          setLoadError('');
+        } else {
+          setLoadError(res.error || 'Could not load your store settings.');
+        }
+      })
+      .catch(() => {
+        if (mounted) setLoadError('Could not load your store settings.');
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [reloadKey]);
 
   const pickImage = async (kind: ImageKind) => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -102,7 +112,13 @@ export default function SellerProfileScreen() {
     }
   };
 
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/dashboard');
+  };
+
   const handleSave = async () => {
+    if (saving) return;
     setError('');
     if (!storeName.trim()) {
       setError('Store name is required.');
@@ -127,7 +143,7 @@ export default function SellerProfileScreen() {
         setProfile(res.data);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         Alert.alert('Store saved', 'Your storefront settings are up to date.', [
-          { text: 'Done', onPress: () => router.back() },
+          { text: 'Done', onPress: goBack },
         ]);
       }
     } catch {
@@ -140,11 +156,7 @@ export default function SellerProfileScreen() {
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/dashboard'))}
-          hitSlop={10}
-          style={s.backBtn}
-        >
+        <Pressable onPress={goBack} hitSlop={10} style={s.backBtn}>
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
@@ -157,12 +169,20 @@ export default function SellerProfileScreen() {
         <View style={s.center}>
           <ActivityIndicator size="large" color={C.sage} />
         </View>
-      ) : (
-        <KeyboardAvoidingView
+      ) : loadError && !profile ? (
+        <ErrorState
           style={{ flex: 1 }}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <ScrollView
+          title="Could not load store settings"
+          message={loadError}
+          onRetry={() => {
+            setLoading(true);
+            setLoadError('');
+            setReloadKey((k) => k + 1);
+          }}
+        />
+      ) : (
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+          <KeyboardAwareScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 32 }}
           >
@@ -274,7 +294,7 @@ export default function SellerProfileScreen() {
                 </>
               )}
             </Pressable>
-          </ScrollView>
+          </KeyboardAwareScrollView>
         </KeyboardAvoidingView>
       )}
     </View>

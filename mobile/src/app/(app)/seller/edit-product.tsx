@@ -4,7 +4,6 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +17,8 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { ErrorState } from '../../../components/lucent/ui';
+import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, resolveImageUrl } from '../../../lib/api';
 import { Category } from '../../../lib/types';
 
@@ -30,7 +31,9 @@ export default function EditProductScreen() {
   const router = useRouter();
 
   const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(slug));
+  const [loadError, setLoadError] = useState(slug ? '' : 'Missing product reference.');
+  const [reloadKey, setReloadKey] = useState(0);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('');
@@ -49,29 +52,41 @@ export default function EditProductScreen() {
 
   useEffect(() => {
     if (!slug) return;
-    Promise.all([api.getCategories(), api.getProduct(slug)]).then(([catRes, prodRes]) => {
-      if (catRes.data) setCategories(catRes.data);
-      if (prodRes.data) {
-        const p = prodRes.data;
-        setTitle(p.title);
-        setDescription(p.description || '');
-        setPrice(String(p.price));
-        setDiscountPrice(p.discountPrice != null ? String(p.discountPrice) : '');
-        setStock(String(p.stock));
-        setCategoryId(p.categoryId || '');
-        setSkinType(p.skinType || 'All Skin Types');
-        setSkinConcerns(p.skinConcerns || '');
-        setIngredients(p.ingredients || '');
-        setUsageInstructions(p.usageInstructions || '');
-        setStatus(p.status || 'DRAFT');
-        const primary = p.images?.find((i) => i.isPrimary)?.url || p.images?.[0]?.url || '';
-        setImageUrl(primary);
-      } else if (prodRes.error) {
-        setError(prodRes.error);
-      }
-      setLoading(false);
-    });
-  }, [slug]);
+    let alive = true;
+    Promise.all([api.getCategories(), api.getProduct(slug)])
+      .then(([catRes, prodRes]) => {
+        if (!alive) return;
+        if (catRes.data) setCategories(catRes.data);
+        if (prodRes.data) {
+          const p = prodRes.data;
+          setTitle(p.title);
+          setDescription(p.description || '');
+          setPrice(String(p.price));
+          setDiscountPrice(p.discountPrice != null ? String(p.discountPrice) : '');
+          setStock(String(p.stock));
+          setCategoryId(p.categoryId || '');
+          setSkinType(p.skinType || 'All Skin Types');
+          setSkinConcerns(p.skinConcerns || '');
+          setIngredients(p.ingredients || '');
+          setUsageInstructions(p.usageInstructions || '');
+          setStatus(p.status || 'DRAFT');
+          const primary = p.images?.find((i) => i.isPrimary)?.url || p.images?.[0]?.url || '';
+          setImageUrl(primary);
+          setLoadError('');
+        } else {
+          setLoadError(prodRes.error || 'Could not load this formulation.');
+        }
+      })
+      .catch(() => {
+        if (alive) setLoadError('Could not load this formulation.');
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [slug, reloadKey]);
 
   const handlePickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -111,7 +126,7 @@ export default function EditProductScreen() {
   };
 
   const handleSave = async () => {
-    if (!slug) return;
+    if (!slug || saving) return;
     setError('');
     if (!title.trim() || !description.trim() || !price.trim()) {
       setError('Title, description, and price are required.');
@@ -148,12 +163,18 @@ export default function EditProductScreen() {
       }
 
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      router.back();
+      if (router.canGoBack()) router.back();
+      else router.replace('/(app)/(tabs)/dashboard');
     } catch (e: any) {
       setError(e?.message || 'Failed to update formulation.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/dashboard');
   };
 
   if (loading) {
@@ -164,13 +185,40 @@ export default function EditProductScreen() {
     );
   }
 
+  if (loadError) {
+    return (
+      <View style={[s.root, { paddingTop: insets.top }]}>
+        <View style={s.header}>
+          <Pressable style={s.backBtn} onPress={goBack} hitSlop={10}>
+            <Feather name="arrow-left" size={20} color={C.ink} />
+          </Pressable>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={s.eyebrow}>APOTHECARY INVENTORY</Text>
+            <Text style={s.title}>Edit Formulation</Text>
+          </View>
+        </View>
+        <ErrorState
+          style={{ flex: 1 }}
+          title="Could not load formulation"
+          message={loadError}
+          onRetry={
+            slug
+              ? () => {
+                  setLoading(true);
+                  setLoadError('');
+                  setReloadKey((k) => k + 1);
+                }
+              : undefined
+          }
+        />
+      </View>
+    );
+  }
+
   return (
-    <KeyboardAvoidingView
-      style={[s.root, { paddingTop: insets.top }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       <View style={s.header}>
-        <Pressable style={s.backBtn} onPress={() => router.back()} hitSlop={10}>
+        <Pressable style={s.backBtn} onPress={goBack} hitSlop={10}>
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
@@ -179,7 +227,7 @@ export default function EditProductScreen() {
         </View>
       </View>
 
-      <ScrollView
+      <KeyboardAwareScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 40 }}
       >
@@ -313,7 +361,7 @@ export default function EditProductScreen() {
         <Pressable style={[s.saveBtn, saving && { opacity: 0.7 }]} disabled={saving} onPress={handleSave}>
           {saving ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.saveBtnText}>Save Changes</Text>}
         </Pressable>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </KeyboardAvoidingView>
   );
 }
