@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
         skinType: true,
         skinConcerns: true,
         onboardingCompleted: true,
+        onboardingSkipped: true,
         image: true,
         createdAt: true,
       },
@@ -79,18 +80,39 @@ export async function PATCH(request: NextRequest) {
       }
     }
 
+    const allowedSkinTypes = new Set([
+      "normal",
+      "dry",
+      "oily",
+      "combination",
+      "sensitive",
+      "acne-prone",
+      "unknown",
+    ]);
     if (typeof body?.skinType === "string") {
-      data.skinType = body.skinType.trim().slice(0, 50);
+      const skinType = body.skinType.trim().slice(0, 50);
+      if (skinType && !allowedSkinTypes.has(skinType.toLowerCase())) {
+        return NextResponse.json({ error: "Invalid skin type." }, { status: 400 });
+      }
+      data.skinType = skinType;
     }
 
     if (typeof body?.skinConcerns === "string") {
       data.skinConcerns = body.skinConcerns.trim().slice(0, 200);
     } else if (Array.isArray(body?.skinConcerns)) {
-      data.skinConcerns = body.skinConcerns.join(", ").slice(0, 200);
+      data.skinConcerns = body.skinConcerns
+        .filter((item: unknown): item is string => typeof item === "string")
+        .join(", ")
+        .slice(0, 200);
     }
 
     if (typeof body?.onboardingCompleted === "boolean") {
       data.onboardingCompleted = body.onboardingCompleted;
+      if (body.onboardingCompleted) data.onboardingSkipped = false;
+    }
+
+    if (typeof body?.onboardingSkipped === "boolean") {
+      data.onboardingSkipped = body.onboardingSkipped;
     }
 
     const user = await prisma.user.update({
@@ -105,6 +127,7 @@ export async function PATCH(request: NextRequest) {
         skinType: true,
         skinConcerns: true,
         onboardingCompleted: true,
+        onboardingSkipped: true,
         image: true,
       },
     });

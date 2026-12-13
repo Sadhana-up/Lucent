@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { validateNepaliPhone } from "@/lib/utils";
+import { parsePagination, parseQuantity, validateNepaliPhone } from "@/lib/utils";
 import { trackActivity } from "@/lib/activity";
 import { isWithinNepal } from "@/lib/geo";
 import { isValidIdempotencyKey } from "@/lib/idempotency";
@@ -91,8 +91,8 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
-      const qty = Number(item.quantity);
-      if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QUANTITY) {
+      const qty = parseQuantity(item.quantity, { min: 1, max: MAX_QUANTITY });
+      if (qty === null) {
         return NextResponse.json(
           { error: `Quantity for item must be between 1 and ${MAX_QUANTITY}` },
           { status: 400 },
@@ -193,9 +193,11 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "20")));
-    const skip = (page - 1) * limit;
+    const pagination = parsePagination(searchParams, { defaultLimit: 20, maxLimit: 50 });
+    if (!pagination) {
+      return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
+    }
+    const { page, limit, skip } = pagination;
 
     const [orders, total] = await Promise.all([
       prisma.order.findMany({

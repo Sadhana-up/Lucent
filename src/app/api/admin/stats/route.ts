@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
+import { parseInteger } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAdmin(request.headers);
@@ -8,7 +9,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const days = Math.min(365, Math.max(1, parseInt(searchParams.get("days") ?? "7")));
+    const rawDays = searchParams.get("days");
+    const days =
+      rawDays === null || rawDays === ""
+        ? 7
+        : parseInteger(rawDays, { min: 1, max: 365 });
+    if (days === null) {
+      return NextResponse.json({ error: "Invalid days parameter." }, { status: 400 });
+    }
     const sinceDate = new Date();
     sinceDate.setDate(sinceDate.getDate() - days);
 

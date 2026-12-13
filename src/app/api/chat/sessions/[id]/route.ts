@@ -38,17 +38,18 @@ export async function GET(
       headers: {
         ...(INTERNAL_API_KEY ? { "X-API-Key": INTERNAL_API_KEY } : {}),
       },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
-    console.error("[session route] Failed to reach backend:", err);
+    console.error("[session route] Failed to reach backend:", err instanceof Error ? err.name : "error");
     return new Response(
-      JSON.stringify({ error: `Could not reach chat backend: ${String(err)}` }),
+      JSON.stringify({ error: "The assistant is temporarily unavailable.", code: "AI_UNAVAILABLE" }),
       { status: 502, headers: { "Content-Type": "application/json" } }
     );
   }
 
   if (backendRes.status === 404) {
-    return new Response(JSON.stringify({ error: "Session not found" }), {
+    return new Response(JSON.stringify({ error: "Conversation not found", code: "SESSION_NOT_FOUND" }), {
       status: 404,
       headers: { "Content-Type": "application/json" },
     });
@@ -56,10 +57,13 @@ export async function GET(
 
   if (!backendRes.ok) {
     const detail = await backendRes.text().catch(() => "");
-    console.error("[session route] Backend returned error:", backendRes.status, detail);
+    console.error("[session route] Backend returned error:", backendRes.status, detail.slice(0, 500));
     return new Response(
-      JSON.stringify({ error: detail || `Backend returned ${backendRes.status}` }),
-      { status: backendRes.status, headers: { "Content-Type": "application/json" } }
+      JSON.stringify({
+        error: "Could not load this conversation. Please try again.",
+        code: "AI_UNAVAILABLE",
+      }),
+      { status: backendRes.status === 503 ? 503 : 502, headers: { "Content-Type": "application/json" } }
     );
   }
 
@@ -92,21 +96,25 @@ export async function DELETE(
       headers: {
         ...(INTERNAL_API_KEY ? { "X-API-Key": INTERNAL_API_KEY } : {}),
       },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
-    console.error("[session route] Failed to reach backend:", err);
+    console.error("[session route] Failed to reach backend:", err instanceof Error ? err.name : "error");
     return new Response(
-      JSON.stringify({ error: `Could not reach chat backend: ${String(err)}` }),
+      JSON.stringify({ error: "The assistant is temporarily unavailable.", code: "AI_UNAVAILABLE" }),
       { status: 502, headers: { "Content-Type": "application/json" } }
     );
   }
 
   if (!backendRes.ok) {
     const detail = await backendRes.text().catch(() => "");
-    console.error("[session route] Backend returned error:", backendRes.status, detail);
+    console.error("[session route] Backend returned error:", backendRes.status, detail.slice(0, 500));
     return new Response(
-      JSON.stringify({ error: detail || `Backend returned ${backendRes.status}` }),
-      { status: backendRes.status, headers: { "Content-Type": "application/json" } }
+      JSON.stringify({
+        error: "Could not delete this conversation. Please try again.",
+        code: "AI_UNAVAILABLE",
+      }),
+      { status: backendRes.status === 503 ? 503 : 502, headers: { "Content-Type": "application/json" } }
     );
   }
 
