@@ -1,67 +1,64 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Heart,
+  ShieldCheck,
+} from "lucide-react";
+import { ConsultIcon } from "@/components/icons/consult-icon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Leaf, ArrowRight, Check, Sparkles, Shield, Heart } from "lucide-react";
+import {
+  CANONICAL_SKIN_CONCERNS,
+  CANONICAL_SKIN_TYPES,
+  serializeSkinConcerns,
+} from "@/lib/taxonomy";
+import { cn } from "@/lib/utils";
 
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
-
-const SKIN_TYPES = [
-  { id: "oily", label: "Oily", desc: "Excess shine throughout the day, enlarged pores" },
-  { id: "dry", label: "Dry", desc: "Feels tight, flaky patches, needs deep hydration" },
-  { id: "combination", label: "Combination", desc: "Oily T-zone (forehead, nose, chin) & dry cheeks" },
-  { id: "sensitive", label: "Sensitive", desc: "Easily irritated, prone to redness or stinging" },
-  { id: "normal", label: "Normal", desc: "Well-balanced, rarely breaks out or feels tight" },
-  { id: "unknown", label: "I'm not sure yet", desc: "We'll help you figure it out during your journey" },
-];
-
-const SKIN_CONCERNS = [
-  "Acne & Breakouts",
-  "Hyperpigmentation & Dark Spots",
-  "Dryness & Dehydration",
-  "Fine Lines & Wrinkles",
-  "Redness & Sensitivity",
-  "Enlarged Pores",
-  "Uneven Texture",
-  "Dullness & Lack of Glow",
+const SKIN_TYPE_CHOICES = [
+  ...CANONICAL_SKIN_TYPES.map((t) => ({
+    id: t.id,
+    label: t.label,
+    desc: t.description ?? "",
+  })),
+  {
+    id: "unknown",
+    label: "I'm not sure yet",
+    desc: "Skip selecting a fixed type for now — you can update it anytime in Account Settings.",
+  },
 ];
 
 export function OnboardingClient() {
   const router = useRouter();
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState<1 | 2>(1);
   const [selectedType, setSelectedType] = useState<string>("");
   const [selectedConcerns, setSelectedConcerns] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const toggleConcern = (concern: string) => {
+  const toggleConcern = (concernId: string) => {
     setSelectedConcerns((prev) =>
-      prev.includes(concern) ? prev.filter((c) => c !== concern) : [...prev, concern]
+      prev.includes(concernId)
+        ? prev.filter((c) => c !== concernId)
+        : [...prev, concernId],
     );
   };
 
-  const handleFinish = async (skip: boolean = false) => {
+  const handleFinish = async (skip = false) => {
     if (saving) return;
     setError("");
     if (!skip && !selectedType) {
-      setError("Please choose your skin type before continuing.");
+      setError("Please select your skin type before continuing.");
       setStep(1);
       return;
     }
+
     setSaving(true);
     try {
       const res = await fetch("/api/profile", {
@@ -72,7 +69,7 @@ export function OnboardingClient() {
             ? { onboardingSkipped: true }
             : {
                 skinType: selectedType === "unknown" ? "" : selectedType,
-                skinConcerns: selectedConcerns.join(", "),
+                skinConcerns: serializeSkinConcerns(selectedConcerns),
                 onboardingCompleted: true,
                 onboardingSkipped: false,
               },
@@ -84,7 +81,9 @@ export function OnboardingClient() {
         return;
       }
       if (!res.ok) {
-        throw new Error(data?.error || "Could not save your preferences. Please try again.");
+        throw new Error(
+          data?.error || "Could not save your preferences. Please try again.",
+        );
       }
       router.push(skip ? "/shop" : "/shop/dashboard");
       router.refresh();
@@ -100,78 +99,109 @@ export function OnboardingClient() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between p-6 sm:p-10" style={{ background: C.bg }}>
-      {/* Top Header */}
-      <div className="max-w-2xl mx-auto w-full flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-            <Leaf className="w-5 h-5 text-white" />
-          </div>
-          <span className="font-semibold text-lg" style={{ color: C.text }}>Lucent</span>
-        </div>
+    <div className="min-h-screen flex flex-col justify-between bg-background px-4 py-6 text-foreground sm:px-8 sm:py-8">
+      <header className="mx-auto flex w-full max-w-3xl items-center justify-between gap-4">
+        <Link href="/" className="inline-flex items-center gap-2.5">
+          <Image
+            src="/logo.jpeg"
+            alt="Lucent"
+            width={34}
+            height={34}
+            className="size-8.5 rounded-lg border border-border object-cover"
+          />
+          <span className="font-editorial text-2xl font-semibold text-primary-deep">
+            Lucent
+          </span>
+        </Link>
 
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           disabled={saving}
-          onClick={() => handleFinish(true)}
-          className="text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors hover:bg-black/5 disabled:opacity-50"
-          style={{ color: C.textSecondary }}
+          onClick={() => void handleFinish(true)}
         >
           Skip for now
-        </button>
-      </div>
+        </Button>
+      </header>
 
-      {/* Main Form Content */}
-      <div className="max-w-2xl mx-auto w-full py-12">
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-3xl py-10 sm:py-12"
+      >
+        {/* Step Progress Indicator */}
+        <div
+          aria-label="Onboarding progress"
+          className="mb-8 flex items-center justify-center gap-2"
+        >
+          <span
+            className={cn(
+              "h-1.5 w-16 rounded-full transition-colors",
+              step >= 1 ? "bg-primary" : "bg-border",
+            )}
+          />
+          <span
+            className={cn(
+              "h-1.5 w-16 rounded-full transition-colors",
+              step >= 2 ? "bg-primary" : "bg-border",
+            )}
+          />
+        </div>
+
         {error && (
           <div
             role="alert"
-            className="mb-5 px-4 py-3 rounded-xl text-sm"
-            style={{ background: "rgba(181,74,74,0.08)", color: "#b54a4a", border: "1px solid rgba(181,74,74,0.2)" }}
+            className="mb-6 rounded-2xl border border-status-danger-fg/25 bg-status-danger-bg px-4 py-3 text-sm font-medium text-status-danger-fg"
           >
             {error}
           </div>
         )}
+
         {step === 1 && (
-          <div className="space-y-6 animate-fade-in-up">
+          <section className="space-y-6 animate-fade-in">
             <div className="text-center space-y-2">
-              <span className="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full" style={{ background: C.primaryGhost, color: C.primary }}>
-                Step 1 of 2
-              </span>
-              <h1 className="text-3xl font-bold tracking-tight mt-2" style={{ color: C.text }}>
+              <Badge variant="secondary">Step 1 of 2</Badge>
+              <h1 className="font-editorial text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
                 What best describes your skin?
               </h1>
-              <p className="text-sm max-w-md mx-auto" style={{ color: C.textSecondary }}>
-                This helps our ingredient engine recommend cleansers, serums, and moisturisers tailored for you.
+              <p className="mx-auto max-w-md text-sm text-text-secondary leading-relaxed">
+                Your selection tunes product sorting, ingredient highlights, and
+                AI Consult recommendations.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4">
-              {SKIN_TYPES.map((type) => {
+            <div
+              role="radiogroup"
+              aria-label="Skin type"
+              className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2"
+            >
+              {SKIN_TYPE_CHOICES.map((type) => {
                 const isSelected = selectedType === type.id;
                 return (
                   <button
                     key={type.id}
                     type="button"
+                    role="radio"
+                    aria-checked={isSelected}
                     onClick={() => setSelectedType(type.id)}
-                    className="p-4 rounded-2xl text-left border transition-all duration-300 hover-lift relative"
-                    style={{
-                      borderColor: isSelected ? C.primary : C.border,
-                      background: isSelected ? C.primaryGhost : C.bgCard,
-                      boxShadow: isSelected ? `0 0 0 2px ${C.primary}` : "none",
-                    }}
+                    className={cn(
+                      "rounded-2xl border p-4 text-left transition-colors cursor-pointer",
+                      isSelected
+                        ? "border-primary bg-primary/5 ring-1 ring-primary"
+                        : "border-border bg-card hover:border-border-strong",
+                    )}
                   >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-base" style={{ color: C.text }}>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="text-base font-semibold text-foreground">
                         {type.label}
                       </span>
                       {isSelected && (
-                        <div className="w-5 h-5 rounded-full flex items-center justify-center text-white" style={{ background: C.primary }}>
-                          <Check size={12} />
-                        </div>
+                        <span className="flex size-5 items-center justify-center rounded-full bg-primary text-white">
+                          <Check className="size-3" aria-hidden="true" />
+                        </span>
                       )}
                     </div>
-                    <p className="text-xs leading-relaxed" style={{ color: C.textSecondary }}>
+                    <p className="text-xs text-text-secondary leading-relaxed">
                       {type.desc}
                     </p>
                   </button>
@@ -179,96 +209,111 @@ export function OnboardingClient() {
               })}
             </div>
 
-            <div className="flex justify-end pt-6">
+            <div className="flex justify-end pt-4">
               <Button
+                type="button"
                 disabled={!selectedType}
                 onClick={() => setStep(2)}
-                className="font-semibold rounded-xl px-6 py-5 shadow-sm"
-                style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}
               >
-                Continue <ArrowRight className="w-4 h-4 ml-2" />
+                Continue
+                <ArrowRight className="size-4" aria-hidden="true" />
               </Button>
             </div>
-          </div>
+          </section>
         )}
 
         {step === 2 && (
-          <div className="space-y-6 animate-fade-in-up">
+          <section className="space-y-6 animate-fade-in">
             <div className="text-center space-y-2">
-              <span className="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full" style={{ background: C.primaryGhost, color: C.primary }}>
-                Step 2 of 2
-              </span>
-              <h1 className="text-3xl font-bold tracking-tight mt-2" style={{ color: C.text }}>
+              <Badge variant="secondary">Step 2 of 2</Badge>
+              <h1 className="font-editorial text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
                 What are your main skin concerns?
               </h1>
-              <p className="text-sm max-w-md mx-auto" style={{ color: C.textSecondary }}>
-                Select all that apply. We'll prioritize products and formulations targeting these concerns.
+              <p className="mx-auto max-w-md text-sm text-text-secondary leading-relaxed">
+                Select any concerns you want prioritized. You can update these
+                anytime from your account settings.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4">
-              {SKIN_CONCERNS.map((concern) => {
-                const isSelected = selectedConcerns.includes(concern);
+            <div
+              role="group"
+              aria-label="Skin concerns"
+              className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2"
+            >
+              {CANONICAL_SKIN_CONCERNS.map((concern) => {
+                const isSelected = selectedConcerns.includes(concern.id);
                 return (
                   <button
-                    key={concern}
+                    key={concern.id}
                     type="button"
-                    onClick={() => toggleConcern(concern)}
-                    className="p-3.5 rounded-xl text-left border flex items-center justify-between transition-all duration-200"
-                    style={{
-                      borderColor: isSelected ? C.primary : C.border,
-                      background: isSelected ? C.primaryGhost : C.bgCard,
-                      boxShadow: isSelected ? `0 0 0 2px ${C.primary}` : "none",
-                    }}
+                    aria-pressed={isSelected}
+                    onClick={() => toggleConcern(concern.id)}
+                    className={cn(
+                      "flex min-h-12 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer",
+                      isSelected
+                        ? "border-primary bg-primary/5 ring-1 ring-primary"
+                        : "border-border bg-card hover:border-border-strong",
+                    )}
                   >
-                    <span className="text-sm font-medium" style={{ color: C.text }}>
-                      {concern}
+                    <span className="text-sm font-medium text-foreground">
+                      {concern.label}
                     </span>
-                    <div
-                      className="w-5 h-5 rounded-md border flex items-center justify-center transition-colors"
-                      style={{
-                        borderColor: isSelected ? C.primary : C.border,
-                        background: isSelected ? C.primary : "transparent",
-                      }}
+                    <span
+                      className={cn(
+                        "flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors",
+                        isSelected
+                          ? "border-primary bg-primary text-white"
+                          : "border-border-strong bg-transparent",
+                      )}
                     >
-                      {isSelected && <Check size={12} className="text-white" />}
-                    </div>
+                      {isSelected && (
+                        <Check className="size-3" aria-hidden="true" />
+                      )}
+                    </span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex items-center justify-between pt-6">
-              <button
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+              <Button
                 type="button"
+                variant="ghost"
                 onClick={() => setStep(1)}
-                className="text-xs font-semibold px-3 py-2 rounded-lg hover:underline"
-                style={{ color: C.textSecondary }}
               >
-                ← Back
-              </button>
+                <ArrowLeft className="size-4" aria-hidden="true" />
+                Back
+              </Button>
 
               <Button
-                disabled={saving}
-                onClick={() => handleFinish(false)}
-                className="font-semibold rounded-xl px-8 py-5 shadow-sm"
-                style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}
+                type="button"
+                loading={saving}
+                onClick={() => void handleFinish(false)}
               >
-                {saving ? "Personalizing your dashboard..." : "Complete Setup →"}
+                {saving ? "Saving your profile…" : "Complete Setup"}
+                <ArrowRight className="size-4" aria-hidden="true" />
               </Button>
             </div>
-          </div>
+          </section>
         )}
-      </div>
+      </main>
 
-      {/* Bottom Trust Badge */}
-      <div className="max-w-2xl mx-auto w-full text-center">
-        <p className="text-xs flex items-center justify-center gap-4" style={{ color: C.textMuted }}>
-          <span className="flex items-center gap-1.5"><Shield size={13} /> Science-backed formulations</span>
-          <span className="flex items-center gap-1.5"><Heart size={13} /> Clean beauty guaranteed</span>
-          <span className="flex items-center gap-1.5"><Sparkles size={13} /> Free AI skin analysis</span>
-        </p>
-      </div>
+      <footer className="mx-auto w-full max-w-3xl border-t border-border pt-5 text-center">
+        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" />
+            Verified apothecaries
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Heart className="size-3.5 text-primary" aria-hidden="true" />
+            Full ingredient transparency
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <ConsultIcon className="size-3.5 text-accent" aria-hidden="true" />
+            AI Consult & Routine Builder
+          </span>
+        </div>
+      </footer>
     </div>
   );
 }
