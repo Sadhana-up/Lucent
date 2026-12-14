@@ -1,3 +1,4 @@
+import { createPrivateKey, sign as cryptoSign } from "crypto";
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { emailOTP, admin } from "better-auth/plugins";
@@ -28,6 +29,51 @@ const appName = getEnv("APP_NAME", false) ?? "SkincareApp";
 const googleClientId = getEnv("GOOGLE_CLIENT_ID", false);
 const googleClientSecret = getEnv("GOOGLE_CLIENT_SECRET", false);
 const hasGoogle = Boolean(googleClientId && googleClientSecret);
+
+// ── Sign in with Apple ─────────────────────────────────────
+// Web uses a Service ID; native iOS uses the app bundle identifier.
+const appleClientId = getEnv("APPLE_CLIENT_ID", false);
+const appleBundleId = getEnv("APPLE_APP_BUNDLE_IDENTIFIER", false);
+const appleTeamId = getEnv("APPLE_TEAM_ID", false);
+const appleKeyId = getEnv("APPLE_KEY_ID", false);
+const applePrivateKey = getEnv("APPLE_PRIVATE_KEY", false)?.replace(/\\n/g, "\n");
+const appleStaticSecret = getEnv("APPLE_CLIENT_SECRET", false);
+
+function createAppleClientSecret(): string | null {
+  if (appleStaticSecret) return appleStaticSecret;
+  if (!appleClientId || !appleTeamId || !appleKeyId || !applePrivateKey) return null;
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(
+      JSON.stringify({ alg: "ES256", kid: appleKeyId }),
+    ).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({
+        iss: appleTeamId,
+        iat: now,
+        exp: now + 180 * 24 * 60 * 60,
+        aud: "https://appleid.apple.com",
+        sub: appleClientId,
+      }),
+    ).toString("base64url");
+    const signingInput = `${header}.${payload}`;
+    const key = createPrivateKey(applePrivateKey);
+    const signature = cryptoSign("sha256", Buffer.from(signingInput), {
+      key,
+      dsaEncoding: "ieee-p1363",
+    }).toString("base64url");
+    return `${signingInput}.${signature}`;
+  } catch (error) {
+    console.error("[Auth] Failed to build Apple client secret", error);
+    return null;
+  }
+}
+
+const appleClientSecret = createAppleClientSecret();
+const hasApple = Boolean(appleClientId && appleClientSecret);
+const appleAudiences = [appleClientId, appleBundleId].filter(
+  (value): value is string => Boolean(value),
+);
 
 export const auth = betterAuth({
   appName,
@@ -79,6 +125,18 @@ export const auth = betterAuth({
             clientId: googleClientId as string,
             clientSecret: googleClientSecret as string,
             prompt: "select_account",
+            requireEmailVerification: true,
+          },
+        }
+      : {}),
+    ...(hasApple
+      ? {
+          apple: {
+            clientId: appleAudiences,
+            audience: appleAudiences,
+            clientSecret: appleClientSecret as string,
+            ...(appleBundleId ? { appBundleIdentifier: appleBundleId } : {}),
+            requireEmailVerification: true,
           },
         }
       : {}),
@@ -124,6 +182,7 @@ export const auth = betterAuth({
       ...(process.env.NODE_ENV === "production"
         ? []
         : ["exp://", "exp://**"]),
+      ...(hasApple ? ["https://appleid.apple.com"] : []),
       ...(getEnv("TRUSTED_ORIGINS", false)
         ?.split(",")
         .map((o) => o.trim())
@@ -132,10 +191,15 @@ export const auth = betterAuth({
   ),
 
   // ── Account Linking ────────────────────────────────────────
+  // Never link an OAuth identity into an account whose email has not been
+  // verified: otherwise someone can pre-register a victim's email/password and
+  // retain password access after the victim uses Google/Apple.
   account: {
     accountLinking: {
       enabled: true,
-      trustedProviders: ["credential", "google"],
+      trustedProviders: ["google", "apple"],
+      requireLocalEmailVerified: true,
+      disableImplicitLinking: false,
     },
   },
 
@@ -167,6 +231,11 @@ export const auth = betterAuth({
         required: false,
         defaultValue: false,
       },
+      onboardingSkipped: {
+        type: "boolean",
+        required: false,
+        defaultValue: false,
+      },
     },
   },
 
@@ -175,7 +244,9 @@ export const auth = betterAuth({
     useSecureCookies: process.env.NODE_ENV === "production",
     ipAddress: {
       disableIpTracking: false,
-      ipAddressHeaders: ["x-forwarded-for", "x-real-ip", "x-client-ip"],
+      // nginx overwrites X-Real-IP with the socket peer; trusting the
+      // client-supplied X-Forwarded-For would let callers spoof rate-limit keys.
+      ipAddressHeaders: ["x-real-ip"],
       ipv6Subnet: 64,  // group IPv6 addresses by /64 subnet
     },
     backgroundTasks: {

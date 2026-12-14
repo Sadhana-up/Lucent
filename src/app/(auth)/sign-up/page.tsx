@@ -62,12 +62,13 @@ export default function SignUpPage() {
     }
   };
 
-  const handleGoogleSignUp = async () => {
+  const handleSocialSignUp = async (provider: "google" | "apple") => {
     await authClient.signIn.social({
-      provider: "google",
+      provider,
       callbackURL: "/onboarding",
     });
   };
+  const appleEnabled = process.env.NEXT_PUBLIC_APPLE_ENABLED === "true";
 
   return (
     <div className="min-h-screen flex items-center justify-center px-4 gradient-mesh" style={{ background: C.bg }}>
@@ -182,6 +183,7 @@ export default function SignUpPage() {
                 <input
                   id="name"
                   type="text"
+                  autoComplete="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
@@ -202,6 +204,7 @@ export default function SignUpPage() {
                 <input
                   id="email"
                   type="email"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -223,6 +226,7 @@ export default function SignUpPage() {
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -281,7 +285,7 @@ export default function SignUpPage() {
               variant="outline"
               className="w-full text-sm font-semibold rounded-xl h-11 transition-all duration-300 hover:bg-[rgba(245,243,240,0.5)]"
               style={{ borderColor: C.border, color: C.text, background: "transparent" }}
-              onClick={handleGoogleSignUp}
+              onClick={() => handleSocialSignUp("google")}
             >
               <svg className="w-4 h-4 mr-2" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4" />
@@ -291,6 +295,16 @@ export default function SignUpPage() {
               </svg>
               Google
             </Button>
+            {appleEnabled && (
+              <Button
+                variant="outline"
+                className="w-full text-sm font-semibold rounded-xl h-11 mt-3 transition-all duration-300"
+                style={{ borderColor: C.text, color: "#fff", background: C.text }}
+                onClick={() => handleSocialSignUp("apple")}
+              >
+                Continue with Apple
+              </Button>
+            )}
 
             <p className="text-center text-sm mt-6" style={{ color: C.textSecondary }}>
               Already have an account?{" "}
