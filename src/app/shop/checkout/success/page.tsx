@@ -1,58 +1,73 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, Leaf } from "lucide-react";
+import Link from "next/link";
+import {
+  ArrowRight,
+  Banknote,
+  CheckCircle2,
+  MapPin,
+  Package,
+  Phone,
+  ShoppingBag,
+} from "lucide-react";
+import { StoreNavbar } from "@/components/store-navbar";
+import { StoreFooter } from "@/components/store-footer";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { formatCurrency } from "@/lib/utils";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { Skeleton } from "@/components/ui/states";
+import { formatCurrency, formatDateTime, formatPaymentMethod } from "@/lib/format";
 
-const C = {
-  primary: "#2D5A3D",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  bg: "#FAFBFC",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
-
-interface OrderSummary {
-  orderNumber: string;
-  totalAmount: number;
-  shippingAddress: string;
-  paymentProvider?: string;
-  paymentStatus?: string;
+interface ConfirmedOrderItem {
+  id: string;
+  quantity: number;
+  titleSnapshot: string | null;
+  priceSnapshot: number;
+  imageSnapshot: string | null;
+  product?: {
+    title: string;
+    slug: string;
+    images?: { url: string }[];
+  } | null;
 }
 
-type State = "loading" | "found" | "missing";
+interface ConfirmedOrder {
+  id: string;
+  orderNumber: string;
+  status: string;
+  paymentStatus: string;
+  paymentProvider: string | null;
+  subtotal: number;
+  shippingFee: number;
+  totalAmount: number;
+  shippingAddress: string;
+  contactPhone: string;
+  createdAt: string;
+  items: ConfirmedOrderItem[];
+}
 
-function SuccessContent() {
-  const orderNumber = useSearchParams().get("order") || "";
-  const [order, setOrder] = useState<OrderSummary | null>(null);
-  const [state, setState] = useState<State>(orderNumber ? "loading" : "missing");
+function CheckoutSuccessInner() {
+  const searchParams = useSearchParams();
+  const orderNumber = searchParams.get("order") || "";
+
+  const [order, setOrder] = useState<ConfirmedOrder | null>(null);
+  const [loading, setLoading] = useState(Boolean(orderNumber));
 
   useEffect(() => {
     if (!orderNumber) return;
 
     let cancelled = false;
-    fetch("/api/orders")
-      .then((res) => res.json())
+    fetch(`/api/orders?orderNumber=${encodeURIComponent(orderNumber)}`)
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (cancelled) return;
-        const list = Array.isArray(data) ? data : data?.orders || [];
-        const found = list.find((o: any) => o.orderNumber === orderNumber);
-        if (found) {
-          setOrder(found);
-          setState("found");
-        } else {
-          setState("missing");
+        if (!cancelled && Array.isArray(data?.orders) && data.orders.length > 0) {
+          setOrder(data.orders[0]);
         }
       })
-      .catch(() => {
-        if (!cancelled) setState("missing");
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
 
     return () => {
@@ -60,98 +75,150 @@ function SuccessContent() {
     };
   }, [orderNumber]);
 
-  useEffect(() => {
-    if (state === "found") {
-      localStorage.removeItem("lucent_cart");
-    }
-  }, [state]);
-
   return (
-    <Card className="glass-card max-w-lg w-full p-8 text-center space-y-6 shadow-lg rounded-2xl relative">
-      <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto" style={{ background: C.primaryGhost }}>
-        <CheckCircle2 size={36} style={{ color: C.primary }} />
-      </div>
+    <main id="main-content" className="mx-auto w-full max-w-3xl flex-1 px-4 py-10 pb-20 sm:px-6 lg:px-8">
+      <div className="rounded-2xl border border-border bg-card p-6 sm:p-10 shadow-xs space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex size-16 items-center justify-center rounded-2xl bg-status-success-bg text-status-success-fg">
+            <CheckCircle2 className="size-8" aria-hidden="true" />
+          </div>
+          <p className="mt-4 font-mono text-xs font-semibold uppercase tracking-widest text-primary">
+            Order Confirmed
+          </p>
+          <h1 className="mt-1 font-serif text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            Thank you for your order
+          </h1>
+          <p className="mt-2 max-w-md text-sm text-text-secondary">
+            {order
+              ? `Order ${order.orderNumber} was placed on ${formatDateTime(order.createdAt)} and has been routed to the apothecary.`
+              : orderNumber
+                ? `Your order reference is ${orderNumber}. View live status anytime in My Orders.`
+                : "Your order has been placed successfully."}
+          </p>
+        </div>
 
-      <div>
-        <h1 className="text-2xl font-semibold" style={{ color: C.text }}>
-          {state === "found"
-            ? order?.paymentProvider === "cod"
-              ? "Order Placed Successfully!"
-              : "Payment Successful!"
-            : state === "loading"
-              ? "Confirming your order..."
-              : "Order Unconfirmed"}
-        </h1>
-        <p className="text-sm mt-1" style={{ color: C.textMuted }}>
-          {state === "loading"
-            ? "Confirming your order details..."
-            : state === "found" && order
-              ? order.paymentProvider === "cod"
-                ? `Thank you! Your Cash on Delivery order #${order.orderNumber} has been placed.`
-                : `Thank you for your order #${order.orderNumber}`
-              : "We couldn't confirm your order. If you were charged, please contact support."}
+        {loading ? (
+          <div className="space-y-3 border-t border-border-light pt-6">
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-28 w-full rounded-xl" />
+          </div>
+        ) : order ? (
+          <div className="space-y-6 border-t border-border-light pt-6">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-border-light bg-background p-4 space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                  Status &amp; Payment
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge domain="order" status={order.status} />
+                  <StatusBadge domain="payment" status={order.paymentStatus} />
+                </div>
+                <p className="inline-flex items-center gap-1.5 text-xs text-text-secondary pt-1">
+                  <Banknote className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>{formatPaymentMethod(order.paymentProvider)}</span>
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border-light bg-background p-4 space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                  Delivery Destination
+                </p>
+                <p className="flex items-start gap-1.5 text-xs text-foreground leading-relaxed">
+                  <MapPin className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span>{order.shippingAddress}</span>
+                </p>
+                <p className="flex items-center gap-1.5 text-xs text-text-secondary">
+                  <Phone className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span>{order.contactPhone}</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                Items in this order
+              </h2>
+              <div className="divide-y divide-border-light rounded-xl border border-border-light bg-background">
+                {order.items.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-3 p-3.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={
+                          item.imageSnapshot ||
+                          item.product?.images?.[0]?.url ||
+                          "/placeholder-product.svg"
+                        }
+                        alt={item.titleSnapshot || item.product?.title || "Product"}
+                        className="size-12 shrink-0 rounded-lg border border-border-light bg-muted object-cover"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">
+                          {item.titleSnapshot || item.product?.title || "Formulation"}
+                        </p>
+                        <p className="text-xs text-text-muted tabular-nums">
+                          Qty {item.quantity} × {formatCurrency(item.priceSnapshot)}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-sm font-semibold text-foreground tabular-nums shrink-0">
+                      {formatCurrency(Number(item.priceSnapshot) * item.quantity)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-baseline justify-between rounded-xl bg-muted/65 px-4 py-3">
+              <span className="text-sm font-semibold text-foreground">
+                Total Due on Delivery
+              </span>
+              <span className="text-xl font-bold text-foreground tabular-nums">
+                {formatCurrency(order.totalAmount)}
+              </span>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex flex-col gap-3 border-t border-border-light pt-6 sm:flex-row sm:justify-center">
+          <Button
+            href={order ? `/shop/orders/${order.id}` : "/shop/orders"}
+            variant="default"
+          >
+            <Package className="size-4" aria-hidden="true" />
+            {order ? "Track This Order" : "View My Orders"}
+          </Button>
+          <Button href="/shop" variant="outline">
+            <ShoppingBag className="size-4" aria-hidden="true" />
+            Continue Shopping
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+
+        <p className="text-center text-xs text-text-muted">
+          Questions about delivery or returns?{" "}
+          <Link href="/contact" className="font-semibold text-primary hover:underline">
+            Contact Lucent Support
+          </Link>
         </p>
       </div>
-
-      {state === "found" && order && (
-        <CardContent className="p-4 rounded-xl text-left text-sm space-y-2" style={{ background: C.primaryGhost, border: `1px solid ${C.borderLight}` }}>
-          <div className="flex justify-between font-semibold pb-2" style={{ color: C.text, borderBottom: `1px solid ${C.border}` }}>
-            <span>{order.paymentProvider === "cod" ? "Total Due on Delivery" : "Total Paid"}</span>
-            <span>{formatCurrency(order.totalAmount)}</span>
-          </div>
-          <div>
-            <span className="font-medium" style={{ color: C.textSecondary }}>Shipping to:</span>
-            <p style={{ color: C.text }}>{order.shippingAddress}</p>
-          </div>
-        </CardContent>
-      )}
-
-      <div className="pt-2 flex flex-col sm:flex-row gap-3">
-        <Link href="/shop/orders" className="w-full">
-          <Button variant="outline" className="w-full rounded-xl">View My Orders</Button>
-        </Link>
-        <Link href="/shop" className="w-full">
-          <Button variant="premium" className="w-full font-semibold rounded-xl">
-            Back to Shop
-          </Button>
-        </Link>
-      </div>
-    </Card>
+    </main>
   );
 }
 
 export default function CheckoutSuccessPage() {
   return (
-    <div className="min-h-screen" style={{ background: C.bg }}>
-      {/* Minimal branded header */}
-      <header className="sticky top-0 z-40 backdrop-blur-md border-b" style={{ borderColor: "rgba(234,226,217,0.6)", background: "rgba(250,246,240,0.92)" }}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link href="/shop" className="flex items-center gap-2 group">
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-              <Leaf className="w-4 h-4 text-white" />
-            </div>
-            <span className="font-bold tracking-tight text-sm" style={{ color: C.text }}>Lucent</span>
-          </Link>
-          <div className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-full" style={{ background: "rgba(45,90,61,0.08)", color: "#2D5A3D" }}>
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Secure Checkout
-          </div>
-        </div>
-      </header>
-
-      {/* Ambient */}
-      <div className="relative">
-        <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
-          <div className="ambient-spot ambient-spot-primary w-[500px] h-[500px] top-0 right-0" />
-          <div className="ambient-spot ambient-spot-accent w-[400px] h-[400px] bottom-0 left-0" />
-        </div>
-
-        <div className="relative min-h-[calc(100vh-4rem)] flex items-center justify-center py-12 px-4">
-          <Suspense fallback={null}>
-            <SuccessContent />
-          </Suspense>
-        </div>
-      </div>
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
+      <StoreNavbar />
+      <Suspense
+        fallback={
+          <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-12">
+            <Skeleton className="h-96 w-full rounded-2xl" />
+          </main>
+        }
+      >
+        <CheckoutSuccessInner />
+      </Suspense>
+      <StoreFooter />
     </div>
   );
 }

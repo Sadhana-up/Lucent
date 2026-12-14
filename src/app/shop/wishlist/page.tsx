@@ -1,9 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { Heart, ShoppingBag } from "lucide-react";
 import { StoreNavbar } from "@/components/store-navbar";
+import { StoreFooter } from "@/components/store-footer";
 import { ProductCard } from "@/components/product-card";
+import { Button } from "@/components/ui/button";
+import {
+  Breadcrumb,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+} from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
+import { useWishlistIds } from "@/lib/wishlist-client";
 
 type WishlistItem = {
   id: string;
@@ -12,17 +22,18 @@ type WishlistItem = {
 };
 
 export default function WishlistPage() {
+  const { toast } = useToast();
+  const { setProductWishlisted } = useWishlistIds();
   const [items, setItems] = useState<WishlistItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [needsSignIn, setNeedsSignIn] = useState(false);
 
   const loadWishlist = useCallback(async () => {
-    setLoading(true);
-    setLoadError("");
     try {
-      const res = await fetch("/api/wishlist", { cache: "no-store" });
+      const res = await fetch("/api/wishlist?limit=50", { cache: "no-store" });
       if (res.status === 401) {
+        setLoadError("");
         setNeedsSignIn(true);
         return;
       }
@@ -30,9 +41,13 @@ export default function WishlistPage() {
       if (!res.ok) {
         throw new Error(data?.error || "Could not load your wishlist.");
       }
+      setLoadError("");
+      setNeedsSignIn(false);
       setItems(Array.isArray(data?.items) ? data.items : []);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load your wishlist.");
+      setLoadError(
+        err instanceof Error ? err.message : "Could not load your wishlist.",
+      );
     } finally {
       setLoading(false);
     }
@@ -42,47 +57,139 @@ export default function WishlistPage() {
     void loadWishlist();
   }, [loadWishlist]);
 
+  const handleWishlistChange = (item: WishlistItem, nextWishlisted: boolean) => {
+    if (nextWishlisted) return;
+    setItems((prev) => prev.filter((row) => row.productId !== item.productId));
+    toast({
+      tone: "info",
+      title: "Removed from wishlist",
+      description: item.product.title,
+      action: {
+        label: "Undo",
+        onClick: async () => {
+          try {
+            const res = await fetch("/api/wishlist", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ productId: item.productId }),
+            });
+            if (!res.ok) throw new Error("Failed");
+            setProductWishlisted(item.productId, true);
+            setItems((prev) =>
+              prev.some((row) => row.productId === item.productId)
+                ? prev
+                : [item, ...prev],
+            );
+          } catch {
+            toast({
+              tone: "error",
+              title: "Could not restore wishlist item",
+            });
+          }
+        },
+      },
+    });
+  };
+
   return (
-    <div className="min-h-screen" style={{ background: "#FAF6F0" }}>
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
       <StoreNavbar />
-      <main className="max-w-6xl mx-auto px-6 py-12">
-        <h1 className="text-3xl font-serif font-bold mb-2" style={{ color: "#1A1D21" }}>My Wishlist</h1>
-        <p className="text-sm mb-10" style={{ color: "#5A5F6B" }}>Products you saved for later.</p>
+
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 pb-20 sm:px-6 lg:px-8"
+      >
+        <Breadcrumb
+          items={[{ label: "Shop", href: "/shop" }, { label: "Wishlist" }]}
+          className="mb-4"
+        />
+
+        <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="font-editorial text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+              Saved Formulations
+            </h1>
+            <p className="mt-1.5 text-sm text-text-secondary">
+              {loading
+                ? "Loading your saved skincare shortlist…"
+                : needsSignIn
+                  ? "Sign in to keep track of formulations you want to revisit."
+                  : `${items.length} ${items.length === 1 ? "formulation" : "formulations"} saved`}
+            </p>
+          </div>
+          {!needsSignIn && items.length > 0 && (
+            <Button variant="outline" href="/shop/routine" size="sm">
+              Compare in Routine Builder
+            </Button>
+          )}
+        </div>
 
         {needsSignIn ? (
-          <div className="rounded-2xl p-10 text-center bg-white">
-            <p className="mb-4 text-sm">Sign in to view and manage your wishlist.</p>
-            <Link href="/sign-in?callbackUrl=/shop/wishlist" className="inline-flex px-6 py-3 rounded-xl text-white text-sm font-medium" style={{ background: "#2D5A3D" }}>Sign in</Link>
-          </div>
+          <EmptyState
+            icon={Heart}
+            title="Sign in to view your wishlist"
+            description="Save cleansers, serums, and sunscreens across sessions and build your daily AM/PM routine."
+            action={
+              <Button href="/sign-in?callbackUrl=/shop/wishlist">
+                Sign in to Lucent
+              </Button>
+            }
+          />
         ) : loading ? (
-          <div className="flex justify-center py-16" role="status" aria-label="Loading wishlist">
-            <div className="w-8 h-8 border-4 rounded-full animate-spin" style={{ borderColor: "#E5E7EB", borderTopColor: "#2D5A3D" }} />
+          <div
+            className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+            aria-label="Loading saved formulations"
+          >
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div
+                key={i}
+                className="rounded-2xl border border-border bg-card p-3 space-y-3"
+              >
+                <Skeleton className="aspect-[4/5] w-full rounded-xl" />
+                <Skeleton className="h-3.5 w-2/5" />
+                <Skeleton className="h-5 w-4/5" />
+                <Skeleton className="h-4 w-1/3" />
+              </div>
+            ))}
           </div>
         ) : loadError ? (
-          <div role="alert" className="rounded-2xl p-10 text-center bg-white space-y-4">
-            <p className="text-sm font-semibold" style={{ color: "#b54a4a" }}>{loadError}</p>
-            <button
-              type="button"
-              onClick={() => void loadWishlist()}
-              className="inline-flex px-6 py-3 rounded-xl text-white text-sm font-medium"
-              style={{ background: "#2D5A3D" }}
-            >
-              Try again
-            </button>
-          </div>
+          <ErrorState
+            title="Could not load wishlist"
+            message={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setLoadError("");
+              void loadWishlist();
+            }}
+          />
         ) : items.length === 0 ? (
-          <div className="rounded-2xl p-10 text-center bg-white">
-            <p className="mb-4 text-sm">Your wishlist is empty.</p>
-            <Link href="/shop" className="inline-flex px-6 py-3 rounded-xl text-white text-sm font-medium" style={{ background: "#2D5A3D" }}>Browse products</Link>
-          </div>
+          <EmptyState
+            icon={Heart}
+            title="Your wishlist is empty"
+            description="Tap the heart icon on any formulation in the catalog to bookmark it here for later."
+            action={
+              <Button href="/shop">
+                <ShoppingBag className="size-4" aria-hidden="true" />
+                Explore Formulations
+              </Button>
+            }
+          />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {items.map((item) => (
-              <ProductCard key={item.id} product={item.product} wishlisted />
+              <ProductCard
+                key={item.id}
+                product={item.product}
+                onWishlistChange={(_id, next) =>
+                  handleWishlistChange(item, next)
+                }
+              />
             ))}
           </div>
         )}
       </main>
+
+      <StoreFooter />
     </div>
   );
 }

@@ -1,45 +1,63 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { Loader2, MapPin, Truck, ChevronRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { authClient } from "@/lib/auth-client";
-import { formatCurrency, getPhoneValidationError } from "@/lib/utils";
+import { useRouter } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Banknote,
+  CheckCircle2,
+  ChevronDown,
+  Lock,
+  MapPin,
+  Plus,
+  ShieldCheck,
+  ShoppingBag,
+} from "lucide-react";
 import { StoreNavbar } from "@/components/store-navbar";
-import { DeliveryMapPicker } from "@/components/delivery-map-picker";
+import { StoreFooter } from "@/components/store-footer";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Field, Input, Textarea } from "@/components/ui/field";
+import { Breadcrumb, EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
+import { formatCurrency } from "@/lib/format";
+import { validateNepaliPhone } from "@/lib/utils";
 import type { DeliveryLocation } from "@/lib/geo";
+import { cn } from "@/lib/utils";
 
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  accent: "#7C6BEA",
-  accentGhost: "rgba(124, 107, 234, 0.08)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
+const DeliveryMap = dynamic(
+  () => import("@/components/delivery-map"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-64 sm:h-[300px] w-full rounded-2xl border border-border bg-muted flex items-center justify-center text-xs text-text-muted">
+        Loading delivery map…
+      </div>
+    ),
+  },
+);
 
-type CartItem = {
+interface CartItem {
   id: string;
   productId: string;
   quantity: number;
   effectivePrice: number;
-  product: { id: string; title: string; price: number };
-};
+  inStock: boolean;
+  unavailableReason: string | null;
+  product: {
+    id: string;
+    title: string;
+    slug: string;
+    images?: { url: string }[];
+  };
+}
 
-type Address = {
+interface SavedAddress {
   id: string;
-  label: string;
+  label: string | null;
   fullName: string;
   phone: string;
   address: string;
@@ -49,243 +67,222 @@ type Address = {
   latitude: number | null;
   longitude: number | null;
   isDefault: boolean;
-};
+}
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { data: session, isPending } = authClient.useSession();
+  const { toast } = useToast();
+
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [cartLoading, setCartLoading] = useState(true);
-  const [addresses, setAddresses] = useState<Address[]>([]);
-  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
-  const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  // Persisted across network retries so a retried checkout cannot duplicate.
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [unauthorized, setUnauthorized] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const idempotencyKeyRef = useRef<string | null>(null);
 
   const [form, setForm] = useState({
-    shippingAddress: "",
-    shippingCity: "",
-    shippingState: "",
-    shippingZip: "",
+    fullName: "",
     contactPhone: "",
+    address: "",
+    city: "",
+    state: "",
+    postalCode: "",
     notes: "",
+    saveToAddressBook: true,
+    addressLabel: "Home",
   });
+  const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(null);
 
-  const loadCart = useCallback(async () => {
-    try {
-      const res = await fetch("/api/cart");
-      if (res.status === 401) {
-        router.push("/sign-in?callbackUrl=/shop/checkout");
-        return;
-      }
-      if (res.ok) {
-        const data = await res.json();
-        const items = data.items ?? [];
-        setCartItems(items);
-        setTotal(data.total ?? 0);
-        if (items.length === 0) {
-          router.push("/shop/cart");
-        }
-      }
-    } catch (err) {
-      console.error("Failed to load cart:", err);
-    } finally {
-      setCartLoading(false);
-    }
-  }, [router]);
-
-  useEffect(() => {
-    if (isPending) return;
-    if (!session?.user) {
-      router.push("/sign-in?callbackUrl=/shop/checkout");
-      return;
-    }
-
-    // Fetching the cart is an external-system sync, not derived state.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadCart();
-
-    let cancelled = false;
-
-    const loadSavedCheckoutData = async () => {
-      let usedAddress = false;
-
-      try {
-        const response = await fetch("/api/addresses");
-        const data = await response.json();
-        if (!cancelled && Array.isArray(data)) {
-          setAddresses(data);
-          const def: Address | undefined =
-            data.find((a: Address) => a.isDefault) ?? data[0];
-          if (def) {
-            usedAddress = true;
-            setSelectedAddressId(def.id);
-            setForm({
-              shippingAddress: def.address,
-              shippingCity: def.city,
-              shippingState: def.state ?? "",
-              shippingZip: def.postalCode ?? "",
-              contactPhone: def.phone,
-              notes: "",
-            });
-
-            if (def.latitude != null && def.longitude != null) {
-              setDeliveryLocation({
-                latitude: def.latitude,
-                longitude: def.longitude,
-                address: def.address,
-                city: def.city,
-                state: def.state ?? "",
-                postalCode: def.postalCode ?? "",
-                displayName: [def.address, def.city, def.state]
-                  .filter(Boolean)
-                  .join(", "),
-              });
-            }
-          }
-        }
-      } catch {
-        // Ignore — the buyer can still pick a location manually.
-      }
-
-      try {
-        const response = await fetch("/api/delivery-location");
-        const data = await response.json();
-        if (!cancelled && data?.location) {
-          const saved = data.location as DeliveryLocation;
-          setDeliveryLocation((prev) => prev ?? saved);
-          if (!usedAddress) {
-            setForm((prev) => ({
-              ...prev,
-              shippingAddress: prev.shippingAddress || saved.address,
-              shippingCity: prev.shippingCity || saved.city,
-              shippingState: prev.shippingState || saved.state,
-              shippingZip: prev.shippingZip || saved.postalCode,
-            }));
-          }
-        }
-      } catch {
-        // Ignore — a saved location is optional.
-      }
-
-      try {
-        const response = await fetch("/api/profile");
-        const data = await response.json();
-        if (!cancelled && data?.phone) {
-          setForm((prev) =>
-            prev.contactPhone ? prev : { ...prev, contactPhone: data.phone },
-          );
-        }
-      } catch {
-        // Ignore — phone can still be entered manually.
-      }
-    };
-
-    void loadSavedCheckoutData();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isPending, session, loadCart, router]);
-
-  useEffect(() => {
-    if (!deliveryLocation) return;
-
-    const timeout = setTimeout(() => {
-      fetch("/api/delivery-location", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(deliveryLocation),
-      }).catch(() => {});
-    }, 900);
-
-    return () => clearTimeout(timeout);
-  }, [deliveryLocation]);
-
-  const handleAddressSelect = (addr: Address) => {
+  const applySavedAddress = (addr: SavedAddress) => {
     setSelectedAddressId(addr.id);
-    setForm({
-      shippingAddress: addr.address,
-      shippingCity: addr.city,
-      shippingState: addr.state ?? "",
-      shippingZip: addr.postalCode ?? "",
-      contactPhone: addr.phone,
-      notes: form.notes,
-    });
-
-    setDeliveryLocation(
-      addr.latitude != null && addr.longitude != null
-        ? {
-            latitude: addr.latitude,
-            longitude: addr.longitude,
-            address: addr.address,
-            city: addr.city,
-            state: addr.state ?? "",
-            postalCode: addr.postalCode ?? "",
-            displayName: [addr.address, addr.city, addr.state]
-              .filter(Boolean)
-              .join(", "),
-          }
-        : null,
-    );
-  };
-
-  const handleDeliveryLocationChange = (location: DeliveryLocation) => {
-    setDeliveryLocation(location);
-    setSelectedAddressId(null);
     setForm((prev) => ({
       ...prev,
-      shippingAddress:
-        location.address || location.city || prev.shippingAddress,
-      shippingCity: location.city || prev.shippingCity,
-      shippingState: location.state || prev.shippingState,
-      shippingZip: location.postalCode || prev.shippingZip,
+      fullName: addr.fullName,
+      contactPhone: addr.phone,
+      address: addr.address,
+      city: addr.city,
+      state: addr.state || "",
+      postalCode: addr.postalCode || "",
     }));
+    if (addr.latitude !== null && addr.longitude !== null) {
+      setDeliveryLocation({
+        latitude: addr.latitude,
+        longitude: addr.longitude,
+        address: addr.address,
+        city: addr.city,
+        state: addr.state || "",
+        postalCode: addr.postalCode || "",
+        displayName: `${addr.address}, ${addr.city}`,
+      });
+    } else {
+      setDeliveryLocation(null);
+    }
+    setFieldErrors({});
   };
 
-  const handleSubmitOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-
-    const fullAddress = [form.shippingAddress, form.shippingCity, form.shippingState, form.shippingZip]
-      .filter(Boolean)
-      .join(", ");
-
-    if (!fullAddress || !form.contactPhone) {
-      setError("Please provide your shipping address and contact phone.");
-      return;
-    }
-
-    const phoneError = getPhoneValidationError(form.contactPhone);
-    if (phoneError) {
-      setError(phoneError);
-      return;
-    }
-
-    if (
-      !deliveryLocation ||
-      deliveryLocation.latitude === null ||
-      deliveryLocation.longitude === null
-    ) {
-      setError("Please pin your delivery location on the map.");
-      return;
-    }
-
-    setLoading(true);
-
-    if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current = crypto.randomUUID();
-    }
-
+  const loadCheckout = useCallback(async () => {
     try {
-      // Build order items from server-side cart
-      const items = cartItems.map((i) => ({
-        productId: i.productId,
-        quantity: i.quantity,
-      }));
+      const [cartRes, addrRes, profileRes] = await Promise.allSettled([
+        fetch("/api/cart"),
+        fetch("/api/addresses"),
+        fetch("/api/profile"),
+      ]);
+      setLoadError(null);
+
+      if (cartRes.status === "fulfilled") {
+        if (cartRes.value.status === 401) {
+          setUnauthorized(true);
+          return;
+        }
+        if (!cartRes.value.ok) {
+          throw new Error("Could not load your bag.");
+        }
+        const cartData = await cartRes.value.json();
+        setCartItems(cartData.items ?? []);
+        setTotal(Number(cartData.total ?? 0));
+      } else {
+        throw new Error("Could not connect to bag service.");
+      }
+
+      let defaultApplied = false;
+      if (addrRes.status === "fulfilled" && addrRes.value.ok) {
+        const addresses: SavedAddress[] = await addrRes.value.json();
+        setSavedAddresses(Array.isArray(addresses) ? addresses : []);
+        if (Array.isArray(addresses) && addresses.length > 0) {
+          const def = addresses.find((a) => a.isDefault) ?? addresses[0];
+          applySavedAddress(def);
+          defaultApplied = true;
+        }
+      }
+
+      if (!defaultApplied && profileRes.status === "fulfilled" && profileRes.value.ok) {
+        const profile = await profileRes.value.json();
+        setForm((prev) => ({
+          ...prev,
+          fullName: prev.fullName || profile.name || "",
+          contactPhone: prev.contactPhone || profile.phone || "",
+        }));
+      }
+    } catch {
+      setLoadError("Unable to load checkout right now.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCheckout();
+  }, [loadCheckout]);
+
+  const handleMapSelect = (loc: DeliveryLocation) => {
+    setDeliveryLocation(loc);
+    setForm((prev) => ({
+      ...prev,
+      address: loc.address || prev.address || loc.displayName,
+      city: loc.city || prev.city,
+      state: loc.state || prev.state,
+      postalCode: loc.postalCode || prev.postalCode,
+    }));
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      delete next.address;
+      delete next.city;
+      return next;
+    });
+  };
+
+  const blockedItems = cartItems.filter(
+    (item) => !item.inStock || Boolean(item.unavailableReason),
+  );
+  const totalUnits = cartItems.reduce((sum, i) => sum + i.quantity, 0);
+
+  const validate = (): boolean => {
+    const errors: Record<string, string> = {};
+    if (!form.fullName.trim()) {
+      errors.fullName = "Recipient name is required.";
+    }
+    if (!form.contactPhone.trim()) {
+      errors.contactPhone = "Delivery phone number is required.";
+    } else if (!validateNepaliPhone(form.contactPhone.trim())) {
+      errors.contactPhone =
+        "Enter a valid Nepali phone number (e.g., +977-98XXXXXXXX).";
+    }
+    if (!form.address.trim() || form.address.trim().length < 4) {
+      errors.address = "Enter a full street address or landmark.";
+    }
+    if (!form.city.trim()) {
+      errors.city = "City is required.";
+    }
+    setFieldErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || blockedItems.length > 0) return;
+
+    setSubmitError(null);
+    if (!validate()) {
+      toast({
+        tone: "error",
+        title: "Check delivery details",
+        description: "Please review highlighted fields before placing your order.",
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      // Optional save to address book when entering a new address
+      if (!selectedAddressId && form.saveToAddressBook) {
+        const saveRes = await fetch("/api/addresses", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            label: form.addressLabel.trim() || "Home",
+            fullName: form.fullName.trim(),
+            phone: form.contactPhone.trim(),
+            address: form.address.trim(),
+            city: form.city.trim(),
+            state: form.state.trim() || undefined,
+            postalCode: form.postalCode.trim() || undefined,
+            latitude: deliveryLocation?.latitude,
+            longitude: deliveryLocation?.longitude,
+            isDefault: savedAddresses.length === 0,
+          }),
+        });
+        if (!saveRes.ok) {
+          // Do not block checkout if saving to address book fails, just notify quietly
+          toast({
+            tone: "info",
+            title: "Address not saved to address book",
+            description: "Your order will still use this delivery address.",
+          });
+        }
+      }
+
+      if (!idempotencyKeyRef.current) {
+        idempotencyKeyRef.current =
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `cod-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+
+      const fullAddress = [
+        `${form.fullName.trim()}`,
+        form.address.trim(),
+        form.city.trim(),
+        form.state.trim(),
+        form.postalCode.trim(),
+      ]
+        .filter(Boolean)
+        .join(", ");
 
       const res = await fetch("/api/orders", {
         method: "POST",
@@ -294,299 +291,543 @@ export default function CheckoutPage() {
           "Idempotency-Key": idempotencyKeyRef.current,
         },
         body: JSON.stringify({
-          items,
+          items: cartItems.map((c) => ({
+            productId: c.productId,
+            quantity: c.quantity,
+          })),
           shippingAddress: fullAddress,
-          contactPhone: form.contactPhone,
-          notes: form.notes,
+          contactPhone: form.contactPhone.trim(),
+          notes: form.notes.trim() || undefined,
           paymentMethod: "cod",
-          latitude: deliveryLocation.latitude,
-          longitude: deliveryLocation.longitude,
+          ...(deliveryLocation
+            ? {
+                latitude: deliveryLocation.latitude,
+                longitude: deliveryLocation.longitude,
+              }
+            : {}),
         }),
       });
 
-      const data = await res.json();
-
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (res.status === 401) {
-          router.push("/sign-in?callbackUrl=/shop/checkout");
-          return;
-        }
-        if (res.status === 409 && data.code === "IDEMPOTENCY_CONFLICT") {
-          idempotencyKeyRef.current = null;
-        }
-        throw new Error(data.error || "Failed to place order");
+        idempotencyKeyRef.current = null;
+        setSubmitError(data.error || "Failed to place order. Please review your details.");
+        return;
       }
 
-      idempotencyKeyRef.current = null;
-      // The server clears the cart atomically with order creation.
-      router.push("/shop/orders");
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to place order");
-      setLoading(false);
+      window.dispatchEvent(new Event("cart-updated"));
+      const orderNum = data?.order?.orderNumber;
+      router.push(
+        orderNum
+          ? `/shop/checkout/success?order=${encodeURIComponent(orderNum)}`
+          : "/shop/checkout/success",
+      );
+    } catch {
+      setSubmitError("Network error while placing order. You can safely retry.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  if (isPending || cartLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: C.bg }}>
-        <div className="w-10 h-10 border-4 rounded-full animate-spin" style={{ borderColor: C.border, borderTopColor: C.primary }} />
-      </div>
-    );
-  }
-
   return (
-    <div className="min-h-screen pb-20" style={{ background: C.bg, color: C.text }}>
-      <div className="relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
-          <div className="ambient-spot ambient-spot-primary w-[500px] h-[500px] -top-40 -right-40" />
-          <div className="ambient-spot ambient-spot-accent w-[400px] h-[400px] bottom-20 -left-40" />
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
+      <StoreNavbar />
+
+      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 pb-20 sm:px-6 lg:px-8">
+        <Breadcrumb
+          items={[
+            { label: "Bag", href: "/shop/cart" },
+            { label: "Checkout" },
+          ]}
+          className="mb-4"
+        />
+
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-serif text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+              Checkout
+            </h1>
+            <p className="mt-1 text-sm text-text-secondary">
+              Confirm your delivery address and place your Cash on Delivery order.
+            </p>
+          </div>
+          <Button href="/shop/cart" variant="outline" size="sm">
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            Edit Bag
+          </Button>
         </div>
 
-        <StoreNavbar />
-
-        {/* Breadcrumbs */}
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-1">
-          <nav className="flex items-center gap-1.5 text-xs font-medium" aria-label="Breadcrumb">
-            <Link href="/shop" className="hover:opacity-70 transition-opacity" style={{ color: C.textSecondary }}>Shop</Link>
-            <ChevronRight className="w-3.5 h-3.5" style={{ color: C.textMuted }} />
-            <Link href="/shop/cart" className="hover:opacity-70 transition-opacity" style={{ color: C.textSecondary }}>Cart</Link>
-            <ChevronRight className="w-3.5 h-3.5" style={{ color: C.textMuted }} />
-            <span style={{ color: C.text }}>Checkout</span>
-          </nav>
-        </div>
-
-        <main className="relative max-w-5xl mx-auto px-4 sm:px-6 pt-5">
-          <form onSubmit={handleSubmitOrder} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-            <div className="lg:col-span-2 space-y-6">
-
-              {/* Saved Addresses */}
-              {addresses.length > 0 && (
-                <Card className="glass-card rounded-2xl">
-                  <CardContent className="p-6 space-y-3">
-                    <h2 className="text-lg font-semibold pb-3 flex items-center gap-2" style={{ color: C.text, borderBottom: `1px solid ${C.borderLight}` }}>
-                      <MapPin className="w-5 h-5" style={{ color: C.primary }} />
-                      Saved Addresses
-                    </h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {addresses.map((addr) => (
-                        <button
-                          key={addr.id}
-                          type="button"
-                          onClick={() => handleAddressSelect(addr)}
-                          className="text-left p-3 rounded-xl border transition-all"
-                          style={{
-                            borderColor: selectedAddressId === addr.id ? C.primary : C.border,
-                            background: selectedAddressId === addr.id ? C.primaryGhost : C.bgCard,
-                          }}
-                        >
-                          <p className="text-xs font-bold uppercase tracking-wide mb-1" style={{ color: C.primary }}>{addr.label}</p>
-                          <p className="text-sm font-medium" style={{ color: C.text }}>{addr.fullName}</p>
-                          <p className="text-xs" style={{ color: C.textSecondary }}>
-                            {[addr.address, addr.city, addr.state].filter(Boolean).join(", ")}
-                          </p>
-                          <p className="text-xs mt-0.5" style={{ color: C.textMuted }}>{addr.phone}</p>
-                        </button>
-                      ))}
+        {loading ? (
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            <div className="lg:col-span-7 space-y-5">
+              <Skeleton className="h-44 w-full rounded-2xl" />
+              <Skeleton className="h-96 w-full rounded-2xl" />
+            </div>
+            <div className="lg:col-span-5">
+              <Skeleton className="h-72 w-full rounded-2xl" />
+            </div>
+          </div>
+        ) : unauthorized ? (
+          <EmptyState
+            icon={Lock}
+            title="Sign in to complete checkout"
+            description="Please sign in so we can link your order, delivery address, and tracking updates to your account."
+            action={
+              <Button href="/sign-in?callbackUrl=%2Fshop%2Fcheckout" variant="default">
+                Sign In to Continue
+              </Button>
+            }
+          />
+        ) : loadError ? (
+          <ErrorState
+            message={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setLoadError(null);
+              void loadCheckout();
+            }}
+          />
+        ) : cartItems.length === 0 ? (
+          <EmptyState
+            icon={ShoppingBag}
+            title="Your bag is empty"
+            description="Add botanical formulations to your bag before checking out."
+            action={
+              <Button href="/shop" variant="default">
+                Browse Catalog
+              </Button>
+            }
+          />
+        ) : (
+          <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            {/* Mobile Order Summary Accordion */}
+            <div className="lg:hidden">
+              <details className="rounded-2xl border border-border bg-card p-4">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold text-foreground">
+                  <span className="inline-flex items-center gap-2">
+                    <ShoppingBag className="size-4 text-primary" aria-hidden="true" />
+                    Order Summary ({totalUnits} {totalUnits === 1 ? "item" : "items"})
+                  </span>
+                  <span className="inline-flex items-center gap-2 tabular-nums">
+                    <span>{formatCurrency(total)}</span>
+                    <ChevronDown className="size-4 text-text-muted" aria-hidden="true" />
+                  </span>
+                </summary>
+                <div className="mt-4 space-y-2.5 border-t border-border-light pt-3 text-xs">
+                  {cartItems.map((item) => (
+                    <div key={item.id} className="flex items-center justify-between gap-2">
+                      <span className="text-text-secondary line-clamp-1">
+                        {item.quantity} × {item.product.title}
+                      </span>
+                      <span className="font-semibold text-foreground tabular-nums shrink-0">
+                        {formatCurrency(item.effectivePrice * item.quantity)}
+                      </span>
                     </div>
-                    <Link href="/shop/account" className="text-xs font-medium hover:opacity-70" style={{ color: C.primary }}>
-                      + Add or manage addresses
-                    </Link>
-                  </CardContent>
-                </Card>
-              )}
+                  ))}
+                </div>
+              </details>
+            </div>
 
-              {/* Delivery location picker (OpenStreetMap) */}
-              <Card className="glass-card rounded-2xl animate-fade-in-up opacity-0 stagger-2">
-                <CardContent className="p-6 space-y-4">
-                  <h2 className="text-lg font-semibold pb-3 flex items-center gap-2" style={{ color: C.text, borderBottom: `1px solid ${C.borderLight}` }}>
-                    <MapPin className="w-5 h-5" style={{ color: C.primary }} />
-                    Delivery Location *
-                  </h2>
-                  <p className="text-xs -mt-1" style={{ color: C.textSecondary }}>
-                    Search for your delivery point in Nepal, then tap the map or drag the pin to mark the exact spot.
-                    Kathmandu, Pokhara and other major cities are supported.
-                  </p>
-
-                  <DeliveryMapPicker
-                    value={deliveryLocation}
-                    onChange={handleDeliveryLocationChange}
-                    disabled={loading}
-                  />
-
-                  {!deliveryLocation && (
-                    <p className="text-xs" style={{ color: C.textMuted }}>
-                      A pinned delivery location is required before placing your order.
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* Shipping Form */}
-              <Card className="glass-card rounded-2xl animate-fade-in-up opacity-0 stagger-2">
-                <CardContent className="p-6 space-y-4">
-                  <h2 className="text-lg font-semibold pb-3 flex items-center gap-2" style={{ color: C.text, borderBottom: `1px solid ${C.borderLight}` }}>
-                    <MapPin className="w-5 h-5" style={{ color: C.primary }} />
-                    {addresses.length > 0 ? "Or Enter New Address" : "Shipping Information"}
-                  </h2>
-
-                  <div className="space-y-4">
+            {/* Left Column: Address + Payment */}
+            <div className="lg:col-span-7 space-y-6">
+              {blockedItems.length > 0 && (
+                <div
+                  role="alert"
+                  className="flex items-start justify-between gap-3 rounded-2xl border border-status-danger-fg/25 bg-status-danger-bg p-4 text-sm text-status-danger-fg"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                     <div>
-                      <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>Delivery Address *</label>
-                      <textarea
-                        rows={2}
-                        required
-                        value={form.shippingAddress}
-                        onChange={(e) => setForm({ ...form, shippingAddress: e.target.value })}
-                        placeholder="Street address, apartment"
-                        className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                        style={{ border: `1px solid ${C.border}`, background: C.bgCard, color: C.text }}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      <div className="col-span-2 sm:col-span-1">
-                        <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>City *</label>
-                        <input
-                          type="text"
-                          required
-                          value={form.shippingCity}
-                          onChange={(e) => setForm({ ...form, shippingCity: e.target.value })}
-                          placeholder="Kathmandu"
-                          className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                          style={{ border: `1px solid ${C.border}`, background: C.bgCard, color: C.text }}
-                        />
-                      </div>
-                      <div>
-                        <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>Province</label>
-                        <input
-                          type="text"
-                          value={form.shippingState}
-                          onChange={(e) => setForm({ ...form, shippingState: e.target.value })}
-                          placeholder="Bagmati"
-                          className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                          style={{ border: `1px solid ${C.border}`, background: C.bgCard, color: C.text }}
-                        />
-                      </div>
-                      <div>
-                        <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>Postal Code</label>
-                        <input
-                          type="text"
-                          value={form.shippingZip}
-                          onChange={(e) => setForm({ ...form, shippingZip: e.target.value })}
-                          placeholder="44600"
-                          className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                          style={{ border: `1px solid ${C.border}`, background: C.bgCard, color: C.text }}
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>Contact Phone *</label>
-                      <input
-                        type="tel"
-                        required
-                        value={form.contactPhone}
-                        onChange={(e) => setForm({ ...form, contactPhone: e.target.value })}
-                        placeholder="+977-98XXXXXXXX"
-                        className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                        style={{ border: `1px solid ${C.border}`, background: C.bgCard, color: C.text }}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>Delivery Instructions (Optional)</label>
-                      <input
-                        type="text"
-                        value={form.notes}
-                        onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                        placeholder="Leave at doorstep, call upon arrival..."
-                        className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                        style={{ border: `1px solid ${C.border}`, background: C.bgCard, color: C.text }}
-                      />
-                    </div>
-
-                    <div className="pt-2">
-                      <label className="text-sm font-semibold block mb-2" style={{ color: C.textSecondary }}>Payment Method *</label>
-                      <div
-                        className="p-4 rounded-xl border text-left flex items-start gap-3"
-                        style={{ borderColor: C.primary, background: C.primaryGhost }}
-                      >
-                        <Truck className="w-5 h-5 shrink-0 mt-0.5" style={{ color: C.primary }} />
-                        <div>
-                          <span className="font-semibold text-sm block" style={{ color: C.text }}>Cash on Delivery</span>
-                          <span className="text-xs" style={{ color: C.textSecondary }}>Pay in cash when your parcel arrives</span>
-                        </div>
-                      </div>
-                      <p className="text-xs mt-2" style={{ color: C.textMuted }}>
-                        Online payment is not available during launch. No card or wallet details are collected.
+                      <p className="font-semibold">Bag items require adjustment</p>
+                      <p className="mt-0.5 text-xs">
+                        One or more items in your bag are out of stock or unavailable.
                       </p>
                     </div>
                   </div>
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Order Summary */}
-            <div className="animate-fade-in-right opacity-0 stagger-3">
-              <Card className="glass-card rounded-2xl sticky top-24">
-                <CardContent className="p-6 space-y-4">
-                  <h3 className="font-semibold text-lg pb-3" style={{ color: C.text, borderBottom: `1px solid ${C.borderLight}` }}>
-                    Order Summary ({cartItems.length} {cartItems.length === 1 ? "item" : "items"})
-                  </h3>
-
-                  <div className="space-y-3 max-h-56 overflow-y-auto pr-1">
-                    {cartItems.map((item) => (
-                      <div key={item.id} className="flex justify-between text-sm">
-                        <span className="truncate pr-2 font-medium" style={{ color: C.textSecondary }}>
-                          {item.quantity}× {item.product.title}
-                        </span>
-                        <span className="font-semibold shrink-0" style={{ color: C.text }}>
-                          {formatCurrency(item.effectivePrice * item.quantity)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="pt-3 space-y-2" style={{ borderTop: `1px solid ${C.borderLight}` }}>
-                    <div className="flex justify-between text-sm" style={{ color: C.textSecondary }}>
-                      <span>Shipping</span>
-                      <span className="font-semibold" style={{ color: C.primary }}>Free</span>
-                    </div>
-                    <div className="flex justify-between text-base font-bold" style={{ color: C.text }}>
-                      <span>Total</span>
-                      <span>{formatCurrency(total)}</span>
-                    </div>
-                  </div>
-
-                  {error && (
-                    <p className="text-sm rounded-xl p-2.5" style={{ background: "rgba(181,74,74,0.08)", color: "#b54a4a" }}>{error}</p>
-                  )}
-
-                  <Button
-                    type="submit"
-                    variant="premium"
-                    disabled={loading || cartItems.length === 0}
-                    className="w-full py-6 rounded-xl shadow-sm font-semibold transition-all duration-300"
-                  >
-                    {loading ? (
-                      <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        Placing order...
-                      </>
-                    ) : (
-                      "Place Order (COD)"
-                    )}
+                  <Button href="/shop/cart" variant="outline" size="xs">
+                    Fix in Bag
                   </Button>
+                </div>
+              )}
 
-                  <p className="text-xs text-center" style={{ color: C.textMuted }}>
-                    By placing your order, you agree to our Terms of Service
+              {/* Saved Addresses */}
+              {savedAddresses.length > 0 && (
+                <section className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-serif text-lg font-semibold text-foreground">
+                      Saved Addresses
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAddressId("");
+                        setDeliveryLocation(null);
+                        setForm((prev) => ({
+                          ...prev,
+                          address: "",
+                          city: "",
+                          state: "",
+                          postalCode: "",
+                        }));
+                      }}
+                      className={cn(
+                        "inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer",
+                        selectedAddressId === ""
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-foreground hover:bg-muted",
+                      )}
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      Use a new address
+                    </button>
+                  </div>
+
+                  <div
+                    role="radiogroup"
+                    aria-label="Saved shipping addresses"
+                    className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                  >
+                    {savedAddresses.map((addr) => {
+                      const active = selectedAddressId === addr.id;
+                      return (
+                        <button
+                          key={addr.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => applySavedAddress(addr)}
+                          className={cn(
+                            "rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                            active
+                              ? "border-primary bg-primary/5 ring-2 ring-primary/15"
+                              : "border-border bg-background hover:border-border-strong",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-foreground">
+                              {addr.label || "Address"}
+                            </span>
+                            {addr.isDefault && <Badge variant="success">Default</Badge>}
+                          </div>
+                          <p className="mt-1 text-sm font-medium text-foreground">
+                            {addr.fullName}
+                          </p>
+                          <p className="text-xs text-text-secondary">{addr.phone}</p>
+                          <p className="mt-1 text-xs text-text-muted line-clamp-2">
+                            {addr.address}, {addr.city}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Recipient & Delivery Location */}
+              <section className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-5">
+                <div>
+                  <h2 className="font-serif text-lg font-semibold text-foreground">
+                    Delivery Details
+                  </h2>
+                  <p className="mt-0.5 text-xs text-text-secondary">
+                    Search or tap the Nepal map to auto-fill your street location, or type it manually below.
                   </p>
-                </CardContent>
-              </Card>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Recipient Name" required error={fieldErrors.fullName}>
+                    {({ id, describedBy, invalid }) => (
+                      <Input
+                        id={id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        autoComplete="name"
+                        placeholder="e.g. Aarav Shrestha"
+                        value={form.fullName}
+                        onChange={(e) => {
+                          setForm((prev) => ({ ...prev, fullName: e.target.value }));
+                          if (fieldErrors.fullName) {
+                            setFieldErrors((p) => ({ ...p, fullName: "" }));
+                          }
+                        }}
+                      />
+                    )}
+                  </Field>
+
+                  <Field
+                    label="Contact Phone (Nepal)"
+                    required
+                    hint="Used by the courier upon delivery."
+                    error={fieldErrors.contactPhone}
+                  >
+                    {({ id, describedBy, invalid }) => (
+                      <Input
+                        id={id}
+                        type="tel"
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        autoComplete="tel"
+                        placeholder="+977-98XXXXXXXX"
+                        value={form.contactPhone}
+                        onChange={(e) => {
+                          setForm((prev) => ({ ...prev, contactPhone: e.target.value }));
+                          if (fieldErrors.contactPhone) {
+                            setFieldErrors((p) => ({ ...p, contactPhone: "" }));
+                          }
+                        }}
+                      />
+                    )}
+                  </Field>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <MapPin className="size-3.5 text-primary" aria-hidden="true" />
+                      Pin Delivery Location (Optional)
+                    </span>
+                    {deliveryLocation && (
+                      <span className="text-xs font-medium text-primary">
+                        Pin set ({deliveryLocation.city || "Nepal"})
+                      </span>
+                    )}
+                  </div>
+                  <DeliveryMap value={deliveryLocation} onChange={handleMapSelect} />
+                </div>
+
+                <Field label="Street Address & Landmark" required error={fieldErrors.address}>
+                  {({ id, describedBy, invalid }) => (
+                    <Input
+                      id={id}
+                      aria-describedby={describedBy}
+                      aria-invalid={invalid || undefined}
+                      autoComplete="street-address"
+                      placeholder="House number, tole, or nearby landmark"
+                      value={form.address}
+                      onChange={(e) => {
+                        setForm((prev) => ({ ...prev, address: e.target.value }));
+                        if (fieldErrors.address) {
+                          setFieldErrors((p) => ({ ...p, address: "" }));
+                        }
+                      }}
+                    />
+                  )}
+                </Field>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <Field label="City" required error={fieldErrors.city}>
+                    {({ id, describedBy, invalid }) => (
+                      <Input
+                        id={id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        autoComplete="address-level2"
+                        placeholder="Kathmandu"
+                        value={form.city}
+                        onChange={(e) => {
+                          setForm((prev) => ({ ...prev, city: e.target.value }));
+                          if (fieldErrors.city) {
+                            setFieldErrors((p) => ({ ...p, city: "" }));
+                          }
+                        }}
+                      />
+                    )}
+                  </Field>
+
+                  <Field label="Province / District">
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        autoComplete="address-level1"
+                        placeholder="Bagmati"
+                        value={form.state}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, state: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+
+                  <Field label="Postal Code">
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        autoComplete="postal-code"
+                        placeholder="44600"
+                        value={form.postalCode}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, postalCode: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+                </div>
+
+                {!selectedAddressId && (
+                  <div className="rounded-xl border border-border-light bg-muted/45 p-3.5 space-y-3">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={form.saveToAddressBook}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            saveToAddressBook: e.target.checked,
+                          }))
+                        }
+                        className="size-4 accent-primary rounded"
+                      />
+                      Save this address to my account for future orders
+                    </label>
+                    {form.saveToAddressBook && (
+                      <Field label="Address Label">
+                        {({ id }) => (
+                          <Input
+                            id={id}
+                            value={form.addressLabel}
+                            onChange={(e) =>
+                              setForm((prev) => ({ ...prev, addressLabel: e.target.value }))
+                            }
+                            placeholder="Home, Office…"
+                          />
+                        )}
+                      </Field>
+                    )}
+                  </div>
+                )}
+
+                <Field label="Delivery Instructions" hint="Optional gate code or preferred delivery window.">
+                  {({ id, describedBy }) => (
+                    <Textarea
+                      id={id}
+                      aria-describedby={describedBy}
+                      rows={2}
+                      value={form.notes}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, notes: e.target.value }))
+                      }
+                      placeholder="Call upon arrival at the main gate…"
+                    />
+                  )}
+                </Field>
+              </section>
+
+              {/* Payment Method */}
+              <section className="rounded-2xl border border-border bg-card p-5 sm:p-6 space-y-3">
+                <h2 className="font-serif text-lg font-semibold text-foreground">
+                  Payment Method
+                </h2>
+                <div className="flex items-start gap-3.5 rounded-xl border border-primary/35 bg-primary/5 p-4">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                    <Banknote className="size-5" aria-hidden="true" />
+                  </div>
+                  <div className="flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">
+                        Cash on Delivery (COD)
+                      </span>
+                      <Badge variant="success">Available Now</Badge>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+                      Pay in cash directly to the courier when your order is delivered. No online card details required.
+                    </p>
+                  </div>
+                  <CheckCircle2 className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                </div>
+              </section>
             </div>
+
+            {/* Right Column: Desktop Summary + Submit */}
+            <aside className="lg:col-span-5">
+              <div className="sticky top-24 rounded-2xl border border-border bg-card p-6 space-y-5">
+                <h2 className="border-b border-border-light pb-3 font-serif text-xl font-semibold text-foreground">
+                  Order Summary
+                </h2>
+
+                <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
+                  {cartItems.map((item) => (
+                    <div key={item.id} className="flex items-start justify-between gap-3 text-sm">
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground line-clamp-1">
+                          {item.product.title}
+                        </p>
+                        <p className="text-xs text-text-muted tabular-nums">
+                          Qty {item.quantity} × {formatCurrency(item.effectivePrice)}
+                        </p>
+                      </div>
+                      <span className="font-semibold text-foreground tabular-nums shrink-0">
+                        {formatCurrency(item.effectivePrice * item.quantity)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2 border-t border-border-light pt-4 text-sm text-text-secondary">
+                  <div className="flex justify-between">
+                    <span>Subtotal ({totalUnits} items)</span>
+                    <span className="font-semibold text-foreground tabular-nums">
+                      {formatCurrency(total)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Standard Delivery</span>
+                    <span className="font-semibold text-primary">Included (NPR 0)</span>
+                  </div>
+                </div>
+
+                <div className="flex items-baseline justify-between border-t border-border-light pt-4">
+                  <span className="text-base font-semibold text-foreground">
+                    Payable on Delivery
+                  </span>
+                  <span className="text-2xl font-bold text-foreground tabular-nums">
+                    {formatCurrency(total)}
+                  </span>
+                </div>
+
+                {submitError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-status-danger-fg/25 bg-status-danger-bg px-3.5 py-2.5 text-xs font-medium text-status-danger-fg"
+                  >
+                    {submitError}
+                  </div>
+                )}
+
+                <Button
+                  type="submit"
+                  size="lg"
+                  loading={submitting}
+                  disabled={blockedItems.length > 0}
+                  className="w-full"
+                >
+                  <ShieldCheck className="size-4" aria-hidden="true" />
+                  Place Order ({formatCurrency(total)})
+                </Button>
+
+                <div className="space-y-2 text-center text-xs text-text-muted">
+                  <p className="inline-flex items-center justify-center gap-1.5">
+                    <ShieldCheck className="size-3.5 text-primary" aria-hidden="true" />
+                    Stock is verified &amp; reserved atomically upon order placement.
+                  </p>
+                  <p>
+                    By placing an order you agree to our{" "}
+                    <Link href="/terms" className="text-primary hover:underline">
+                      Terms
+                    </Link>{" "}
+                    and{" "}
+                    <Link href="/returns" className="text-primary hover:underline">
+                      Returns Policy
+                    </Link>
+                    .
+                  </p>
+                </div>
+              </div>
+            </aside>
           </form>
-        </main>
-      </div>
+        )}
+      </main>
+
+      <StoreFooter />
     </div>
   );
 }
