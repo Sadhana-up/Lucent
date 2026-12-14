@@ -699,7 +699,14 @@ export default function ChatPage() {
         }
       }
     } catch (err) {
-      setMessages((prev) => prev.map((m, i) => (i === idx ? { ...m, content: m.content || `⚠ ${String(err)}` } : m)));
+      console.error("Chat stream failed:", err);
+      setMessages((prev) =>
+        prev.map((m, i) =>
+          i === idx
+            ? { ...m, content: m.content || "⚠ The connection was interrupted. Please try again." }
+            : m,
+        ),
+      );
     } finally {
       setMessages((prev) =>
         prev.map((m, i) => {
@@ -1050,6 +1057,7 @@ export default function ChatPage() {
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={onKeyDown}
                 rows={1}
+                aria-label="Message the skin advisor"
                 placeholder={busy ? "Thinking..." : uploadedImages.length > 0 ? "Add a message about the images..." : "Type your message..."}
                 disabled={busy}
                 className="max-h-[160px] min-h-[34px] flex-1 resize-none bg-transparent py-1.5 text-[13.5px] font-light leading-relaxed focus:outline-none disabled:opacity-50"

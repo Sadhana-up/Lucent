@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Trash2, ShoppingBag, ArrowRight, Leaf, Loader2 } from "lucide-react";
@@ -51,27 +51,42 @@ export default function CartPage() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [updating, setUpdating] = useState<string | null>(null);
+  const pendingRef = useRef(new Set<string>());
+  const loadSeqRef = useRef(0);
+  const mutationSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
+
+  const recomputeTotal = (items: CartItem[]) =>
+    items.reduce((sum, item) => sum + item.effectivePrice * item.quantity, 0);
 
   const loadCart = useCallback(async () => {
+    const requestSeq = ++loadSeqRef.current;
     try {
-      const res = await fetch("/api/cart");
+      const res = await fetch("/api/cart", { cache: "no-store" });
       if (res.status === 401) {
         router.push("/sign-in?callbackUrl=/shop/cart");
         return;
       }
-      if (res.ok) {
-        const data = await res.json();
-        setCartItems(data.items ?? []);
-        setTotal(data.total ?? 0);
-        try {
-          window.dispatchEvent(new Event("cart-updated"));
-        } catch {}
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not load your cart.");
       }
+      if (requestSeq !== loadSeqRef.current) return;
+      setCartItems(Array.isArray(data?.items) ? data.items : []);
+      setTotal(typeof data?.total === "number" ? data.total : 0);
+      setLoadError("");
+      try {
+        window.dispatchEvent(new Event("cart-updated"));
+      } catch {}
     } catch (err) {
+      if (requestSeq !== loadSeqRef.current) return;
       console.error("Failed to load cart:", err);
+      setLoadError(err instanceof Error ? err.message : "Could not load your cart.");
     } finally {
-      setLoaded(true);
+      if (requestSeq === loadSeqRef.current) setLoaded(true);
     }
   }, [router]);
 
@@ -85,41 +100,112 @@ export default function CartPage() {
     }
   }, [isPending, session, loadCart, router]);
 
-  const updateQuantity = async (itemId: string, newQty: number) => {
-    setUpdating(itemId);
+  const applyServerSnapshot = (snapshot: { items?: CartItem[]; total?: number } | null, seq: number) => {
+    if (!snapshot || !Array.isArray(snapshot.items)) return false;
+    if (seq < appliedSeqRef.current) return true;
+    appliedSeqRef.current = seq;
+    setCartItems(snapshot.items);
+    setTotal(typeof snapshot.total === "number" ? snapshot.total : recomputeTotal(snapshot.items));
     try {
-      if (newQty < 1) {
-        await fetch(`/api/cart?itemId=${itemId}`, { method: "DELETE" });
-        setCartItems((prev) => prev.filter((i) => i.id !== itemId));
-      } else {
-        await fetch("/api/cart", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ itemId, quantity: newQty }),
-        });
-        setCartItems((prev) =>
-          prev.map((i) => (i.id === itemId ? { ...i, quantity: newQty } : i))
-        );
+      window.dispatchEvent(new Event("cart-updated"));
+    } catch {}
+    return true;
+  };
+
+  const updateQuantity = async (itemId: string, newQty: number) => {
+    if (newQty < 1) {
+      await removeItem(itemId);
+      return;
+    }
+    if (pendingRef.current.has(itemId)) return;
+    const current = cartItems.find((item) => item.id === itemId);
+    if (!current) return;
+    if (newQty > Math.min(20, current.product.stock)) {
+      setActionError(`Only ${Math.min(20, current.product.stock)} available.`);
+      return;
+    }
+
+    const previousItems = cartItems;
+    const previousTotal = total;
+    const seq = ++mutationSeqRef.current;
+    pendingRef.current.add(itemId);
+    setUpdating(itemId);
+    setActionError("");
+
+    const optimisticItems = cartItems.map((item) =>
+      item.id === itemId
+        ? { ...item, quantity: newQty, inStock: newQty <= item.product.stock }
+        : item,
+    );
+    setCartItems(optimisticItems);
+    setTotal(recomputeTotal(optimisticItems));
+
+    try {
+      const res = await fetch("/api/cart", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ itemId, quantity: newQty }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        router.push("/sign-in?callbackUrl=/shop/cart");
+        return;
       }
-      // Recompute total
-      await loadCart();
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not update quantity.");
+      }
+      pendingRef.current.delete(itemId);
+      if (pendingRef.current.size === 0) {
+        if (!applyServerSnapshot(data, seq)) await loadCart();
+      }
     } catch (err) {
-      console.error("Failed to update quantity:", err);
+      pendingRef.current.delete(itemId);
+      setCartItems(previousItems);
+      setTotal(previousTotal);
+      setActionError(err instanceof Error ? err.message : "Could not update quantity.");
     } finally {
-      setUpdating(null);
+      pendingRef.current.delete(itemId);
+      setUpdating((currentId) => (currentId === itemId ? null : currentId));
     }
   };
 
   const removeItem = async (itemId: string) => {
+    if (pendingRef.current.has(itemId)) return;
+    const previousItems = cartItems;
+    const previousTotal = total;
+    const seq = ++mutationSeqRef.current;
+    pendingRef.current.add(itemId);
     setUpdating(itemId);
+    setActionError("");
+
+    const optimisticItems = cartItems.filter((item) => item.id !== itemId);
+    setCartItems(optimisticItems);
+    setTotal(recomputeTotal(optimisticItems));
+
     try {
-      await fetch(`/api/cart?itemId=${itemId}`, { method: "DELETE" });
-      setCartItems((prev) => prev.filter((i) => i.id !== itemId));
-      await loadCart();
+      const res = await fetch(`/api/cart?itemId=${encodeURIComponent(itemId)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        router.push("/sign-in?callbackUrl=/shop/cart");
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not remove item.");
+      }
+      pendingRef.current.delete(itemId);
+      if (pendingRef.current.size === 0) {
+        if (!applyServerSnapshot(data, seq)) await loadCart();
+      }
     } catch (err) {
-      console.error("Failed to remove item:", err);
+      pendingRef.current.delete(itemId);
+      setCartItems(previousItems);
+      setTotal(previousTotal);
+      setActionError(err instanceof Error ? err.message : "Could not remove item.");
     } finally {
-      setUpdating(null);
+      pendingRef.current.delete(itemId);
+      setUpdating((currentId) => (currentId === itemId ? null : currentId));
     }
   };
 
@@ -149,7 +235,21 @@ export default function CartPage() {
           </Link>
           <h1 className="text-xl font-serif font-bold text-[#1A1D21]">Your Skincare Bag</h1>
         </div>
-        {cartItems.length === 0 ? (
+        {actionError && (
+          <div role="alert" className="rounded-xl px-4 py-3 text-sm" style={{ background: "rgba(181,74,74,0.08)", color: "#b54a4a", border: "1px solid rgba(181,74,74,0.2)" }}>
+            {actionError}
+          </div>
+        )}
+        {loadError ? (
+          <Card className="glass-card rounded-2xl">
+            <CardContent className="p-10 text-center space-y-4">
+              <p className="text-sm font-semibold" style={{ color: "#b54a4a" }}>{loadError}</p>
+              <Button variant="premium" onClick={() => { setLoadError(""); setLoaded(false); void loadCart(); }}>
+                Try again
+              </Button>
+            </CardContent>
+          </Card>
+        ) : cartItems.length === 0 ? (
           <div className="animate-scale-in">
             <Card className="glass-card rounded-2xl">
               <CardContent className="p-12 text-center">

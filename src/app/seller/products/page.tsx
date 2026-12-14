@@ -31,20 +31,26 @@ export default function SellerProductsPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
 
   useEffect(() => {
-    fetchProducts();
+    void fetchProducts();
   }, []);
 
   async function fetchProducts() {
+    setLoading(true);
+    setLoadError("");
     try {
-      const res = await fetch("/api/seller/products");
-      if (res.ok) {
-        const data = await res.json();
-        setProducts(Array.isArray(data) ? data : data?.products || []);
+      const res = await fetch("/api/seller/products", { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not load your products.");
       }
+      setProducts(Array.isArray(data) ? data : data?.products || []);
     } catch (err) {
       console.error("Failed to fetch seller products:", err);
+      setLoadError(err instanceof Error ? err.message : "Could not load your products.");
     } finally {
       setLoading(false);
     }
@@ -54,16 +60,19 @@ export default function SellerProductsPage() {
     if (!confirm("Are you sure you want to archive this product? Archived products will be hidden from the shop while preserving order history.")) return;
 
     setDeleting(slug);
+    setActionError("");
     try {
       const res = await fetch(`/api/products/${slug}`, {
         method: "DELETE",
       });
-
-      if (res.ok) {
-        setProducts(products.filter((p) => p.slug !== slug));
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not archive product.");
       }
+      setProducts((previous) => previous.filter((p) => p.slug !== slug));
     } catch (err) {
       console.error("Failed to archive product:", err);
+      setActionError(err instanceof Error ? err.message : "Could not archive product.");
     } finally {
       setDeleting(null);
     }
@@ -120,7 +129,8 @@ export default function SellerProductsPage() {
             style={{ color: C.textMuted }}
           />
           <input
-            type="text"
+            type="search"
+            aria-label="Search your products"
             placeholder="Search products..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -159,6 +169,12 @@ export default function SellerProductsPage() {
         </div>
       </div>
 
+      {actionError && (
+        <div role="alert" className="rounded-xl px-4 py-3 text-sm border border-red-200 bg-red-50 text-red-700">
+          {actionError}
+        </div>
+      )}
+
       {/* Products Table */}
       <Card
         className="rounded-2xl overflow-hidden animate-fade-in-up stagger-2 opacity-0"
@@ -183,6 +199,14 @@ export default function SellerProductsPage() {
               <p className="text-sm mt-3" style={{ color: C.textMuted }}>
                 Loading products...
               </p>
+            </div>
+          ) : loadError ? (
+            <div role="alert" className="p-16 text-center space-y-4">
+              <p className="font-semibold text-base" style={{ color: "#b54a4a" }}>
+                Couldn&apos;t load your products
+              </p>
+              <p className="text-xs" style={{ color: C.textMuted }}>{loadError}</p>
+              <Button size="sm" onClick={() => void fetchProducts()}>Try again</Button>
             </div>
           ) : filteredProducts.length === 0 ? (
             <div className="p-16 text-center">

@@ -67,6 +67,7 @@ export default function ShopPage() {
   const [categories, setCategories] = useState<any[]>([]);
   const [wishlistedIds, setWishlistedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   // Filters state
   const [search, setSearch] = useState("");
@@ -78,35 +79,59 @@ export default function ShopPage() {
   const [sortOption, setSortOption] = useState<"featured" | "price-asc" | "price-desc" | "newest" | "rating">("featured");
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
+  const [reloadToken, setReloadToken] = useState(0);
+
   useEffect(() => {
+    let cancelled = false;
     async function loadShopData() {
+      setLoading(true);
+      setLoadError("");
       try {
         const [prodRes, catRes, wishRes] = await Promise.all([
-          fetch("/api/products"),
-          fetch("/api/categories"),
-          fetch("/api/wishlist"),
+          fetch("/api/products", { cache: "no-store" }),
+          fetch("/api/categories", { cache: "no-store" }),
+          fetch("/api/wishlist", { cache: "no-store" }),
         ]);
 
-        if (prodRes.ok) {
-          const data = await prodRes.json();
-          setProducts(Array.isArray(data) ? data : data.products || []);
+        if (!prodRes.ok) {
+          const data = await prodRes.json().catch(() => null);
+          throw new Error(data?.error || "Could not load products. Please try again.");
+        }
+        const data = await prodRes.json();
+        const list = Array.isArray(data) ? data : data?.products || [];
+        if (!cancelled) {
+          setProducts(
+            (Array.isArray(list) ? list : []).filter(
+              (item) => item && typeof item.id === "string" && typeof item.slug === "string",
+            ),
+          );
         }
         if (catRes.ok) {
           const catData = await catRes.json();
-          if (Array.isArray(catData)) setCategories(catData);
+          if (!cancelled && Array.isArray(catData)) setCategories(catData);
         }
         if (wishRes.ok) {
           const wishData = await wishRes.json();
-          setWishlistedIds(new Set((wishData.items ?? []).map((w: any) => w.productId as string)));
+          if (!cancelled) {
+            setWishlistedIds(
+              new Set((wishData.items ?? []).map((w: any) => w.productId as string)),
+            );
+          }
         }
       } catch (err) {
-        console.error("Failed to load shop data:", err);
+        if (!cancelled) {
+          console.error("Failed to load shop data:", err);
+          setLoadError(err instanceof Error ? err.message : "Could not load products.");
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     loadShopData();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadToken]);
 
   // Multi-dimensional filtering logic
   const filteredProducts = useMemo(() => {
@@ -235,7 +260,8 @@ export default function ShopPage() {
           <div className="relative w-full">
             <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8C8C85]" />
             <input
-              type="text"
+              type="search"
+              aria-label="Search formulations"
               placeholder="Search formulations by title, botanical ingredients, skin concerns, or artisan apothecary..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -396,6 +422,19 @@ export default function ShopPage() {
             <p className="text-xs font-semibold text-[#8C8C85] tracking-wider uppercase">
               Loading Clean Formulations…
             </p>
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="py-20 text-center rounded-3xl bg-white border border-[#EAE2D9] p-8 max-w-lg mx-auto shadow-sm">
+            <h3 className="text-lg font-serif font-bold text-[#1A1D21]">Couldn&apos;t load the catalog</h3>
+            <p className="text-xs text-[#5A5F6B] mt-1.5 leading-relaxed">{loadError}</p>
+            <Button
+              onClick={() => setReloadToken((value) => value + 1)}
+              size="sm"
+              className="mt-5 rounded-xl font-semibold text-xs text-white"
+              style={{ background: "#2D5A3D" }}
+            >
+              Try Again
+            </Button>
           </div>
         ) : sortedProducts.length === 0 ? (
           <div className="py-20 text-center rounded-3xl bg-white border border-[#EAE2D9] p-8 max-w-lg mx-auto shadow-sm">

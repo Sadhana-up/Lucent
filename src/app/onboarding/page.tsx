@@ -8,7 +8,11 @@ export default async function OnboardingPage() {
     redirect("/sign-in?callbackUrl=/onboarding");
   }
 
-  const user = session.user as { role?: string; onboardingCompleted?: boolean };
+  const user = session.user as {
+    role?: string;
+    onboardingCompleted?: boolean;
+    onboardingSkipped?: boolean;
+  };
   if (user.role === "seller") {
     redirect("/seller/profile");
   }
