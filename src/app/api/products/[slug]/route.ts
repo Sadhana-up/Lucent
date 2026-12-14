@@ -46,12 +46,25 @@ export async function GET(request: NextRequest, { params }: Params) {
     const userRole = (session?.user as { role?: string } | null)?.role;
     const isAdmin = userRole === "admin";
     const isOwner = Boolean(session?.user && product.seller.userId === session.user.id);
-    if (product.status !== "ACTIVE" && !isAdmin && !isOwner) {
+    if ((product.status !== "ACTIVE" || !product.seller.isVerified) && !isAdmin && !isOwner) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
 
-    if (session?.user && product.status === "ACTIVE" && !isAdmin && userRole !== "seller") {
+    if (
+      session?.user &&
+      product.status === "ACTIVE" &&
+      product.seller.isVerified &&
+      !isAdmin &&
+      userRole !== "seller"
+    ) {
       void trackActivity({ userId: session.user.id, type: "VIEW", productId: product.id });
+      void prisma.recentlyViewed
+        .upsert({
+          where: { userId_productId: { userId: session.user.id, productId: product.id } },
+          create: { userId: session.user.id, productId: product.id },
+          update: { viewedAt: new Date() },
+        })
+        .catch(() => {});
     }
 
     const publicSeller = {

@@ -5,6 +5,8 @@ import { parsePagination } from "@/lib/utils";
 import { lazySweepExpiredReservations } from "@/lib/inventory";
 import { trackActivity } from "@/lib/activity";
 import { rankProductIds } from "@/lib/recommendations";
+import { PUBLIC_PRODUCT_WHERE } from "@/lib/visibility";
+import { getConcernSearchTerms } from "@/lib/taxonomy";
 import {
   ProductValidationError,
   validateProductWrite,
@@ -16,7 +18,7 @@ export async function GET(request: NextRequest) {
     void lazySweepExpiredReservations();
 
     const { searchParams } = new URL(request.url);
-    const search = searchParams.get("search") || "";
+    const search = searchParams.get("search")?.trim() || "";
 
     if (search) {
       const session = await auth.api.getSession({ headers: request.headers });
@@ -32,36 +34,67 @@ export async function GET(request: NextRequest) {
     }
     const categorySlug = searchParams.get("category") || "";
     const skinType = searchParams.get("skinType") || "";
+    const concern = searchParams.get("concern") || "";
+    const sellerSlug = searchParams.get("seller") || "";
+    const inStock = searchParams.get("inStock") === "true";
     const minPrice = searchParams.get("minPrice");
     const maxPrice = searchParams.get("maxPrice");
-    const sort = searchParams.get("sort") || "newest";
+    const sort = searchParams.get("sort") || "featured";
     const pagination = parsePagination(searchParams, { defaultLimit: 24, maxLimit: 100 });
     if (!pagination) {
       return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
     }
     const { page, limit, skip } = pagination;
 
+    const andFilters: Record<string, unknown>[] = [];
     const where: Record<string, unknown> = {
-      status: "ACTIVE",
-      deletedAt: null,
-      seller: { isVerified: true },
+      ...PUBLIC_PRODUCT_WHERE,
     };
 
     if (search) {
-      where.OR = [
-        { title: { contains: search, mode: "insensitive" } },
-        { description: { contains: search, mode: "insensitive" } },
-        { skinConcerns: { contains: search, mode: "insensitive" } },
-        { ingredients: { contains: search, mode: "insensitive" } },
-      ];
+      andFilters.push({
+        OR: [
+          { title: { contains: search, mode: "insensitive" } },
+          { description: { contains: search, mode: "insensitive" } },
+          { skinConcerns: { contains: search, mode: "insensitive" } },
+          { ingredients: { contains: search, mode: "insensitive" } },
+          { seller: { storeName: { contains: search, mode: "insensitive" } } },
+        ],
+      });
     }
 
     if (categorySlug) {
       where.category = { slug: categorySlug };
     }
 
+    if (sellerSlug) {
+      where.seller = { isVerified: true, storeSlug: sellerSlug };
+    }
+
     if (skinType) {
-      where.skinType = { contains: skinType, mode: "insensitive" };
+      andFilters.push({
+        OR: [
+          { skinType: { contains: skinType, mode: "insensitive" } },
+          { skinType: { equals: "all", mode: "insensitive" } },
+        ],
+      });
+    }
+
+    if (concern) {
+      const terms = getConcernSearchTerms(concern);
+      andFilters.push({
+        OR: terms.map((term) => ({
+          skinConcerns: { contains: term, mode: "insensitive" },
+        })),
+      });
+    }
+
+    if (inStock) {
+      where.stock = { gt: 0 };
+    }
+
+    if (andFilters.length > 0) {
+      where.AND = andFilters;
     }
 
     if (minPrice || maxPrice) {
@@ -106,10 +139,19 @@ export async function GET(request: NextRequest) {
       reviews: { select: { rating: true } },
     };
 
-    // Plain browse (no search, filters or explicit sort): rank the catalog for
-    // the user — onboarding keyword matches first, otherwise a random shuffle.
+    const isDefaultFeatured =
+      !search &&
+      !categorySlug &&
+      !skinType &&
+      !concern &&
+      !sellerSlug &&
+      !inStock &&
+      !minPrice &&
+      !maxPrice &&
+      (sort === "featured" || sort === "newest");
+
     let rankedIds: string[] | null = null;
-    if (!search && !categorySlug && !skinType && !minPrice && !maxPrice && sort === "newest") {
+    if (isDefaultFeatured && sort === "featured") {
       const [rows, session] = await Promise.all([
         prisma.product.findMany({
           where,
@@ -153,6 +195,10 @@ export async function GET(request: NextRequest) {
         reviewCount: p.reviews.length,
       };
     });
+
+    if (sort === "rating") {
+      formatted.sort((a, b) => (b.avgRating ?? 0) - (a.avgRating ?? 0));
+    }
 
     return NextResponse.json({ products: formatted, total, page, limit, totalPages: Math.ceil(total / limit) });
   } catch (error) {
