@@ -55,9 +55,9 @@ export async function POST(request: NextRequest) {
       const products = await catalogueProducts();
       steps = templateSteps(products, dbUser ?? {});
     } else if (Array.isArray(body?.steps)) {
-      steps = body.steps
-        .filter((s: any) => typeof s?.productId === "string")
-        .map((s: any) => ({ productId: s.productId as string, timeOfDay: String(s.timeOfDay ?? "MORNING") }));
+      steps = (body.steps as Array<Record<string, unknown>>)
+        .filter((s) => typeof s?.productId === "string")
+        .map((s) => ({ productId: s.productId as string, timeOfDay: String(s.timeOfDay ?? "MORNING") }));
     }
     if (steps.length) await addSteps(routine.id, steps);
 

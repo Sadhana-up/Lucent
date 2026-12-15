@@ -17,7 +17,11 @@ export async function POST(request: NextRequest, { params }: Params) {
     const productId = typeof body?.productId === "string" ? body.productId : "";
     if (!productId) return NextResponse.json({ error: "productId is required" }, { status: 400 });
     const steps = Array.isArray(body?.steps)
-      ? body.steps.map((s: any) => ({ productId: String(s?.productId ?? ""), timeOfDay: String(s?.timeOfDay ?? "MORNING"), notes: s?.notes }))
+      ? (body.steps as Array<Record<string, unknown>>).map((s) => ({
+          productId: String(s?.productId ?? ""),
+          timeOfDay: String(s?.timeOfDay ?? "MORNING"),
+          notes: typeof s?.notes === "string" ? s.notes : undefined,
+        }))
       : [{ productId, timeOfDay: String(body?.timeOfDay ?? "MORNING"), notes: body?.notes }];
     return NextResponse.json(await addSteps(id, steps));
   } catch (error) {
@@ -40,13 +44,13 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "updates array is required" }, { status: 400 });
     }
     await prisma.$transaction(
-      body.updates
-        .filter((u: any) => typeof u?.id === "string")
-        .map((u: any) =>
+      (body.updates as Array<Record<string, unknown>>)
+        .filter((u): u is Record<string, unknown> & { id: string } => typeof u?.id === "string")
+        .map((u) =>
           prisma.routineStep.updateMany({
             where: { id: u.id, routineId: id },
             data: {
-              ...(Number.isInteger(u.stepOrder) ? { stepOrder: u.stepOrder } : {}),
+              ...(Number.isInteger(u.stepOrder) ? { stepOrder: u.stepOrder as number } : {}),
               ...(u.timeOfDay === "MORNING" || u.timeOfDay === "EVENING" ? { timeOfDay: u.timeOfDay } : {}),
               ...(typeof u.notes === "string" ? { notes: u.notes.slice(0, 500) || null } : {}),
             },
