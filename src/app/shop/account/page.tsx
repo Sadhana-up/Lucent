@@ -2,42 +2,39 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   Eye,
   EyeOff,
-  Loader2,
+  LayoutDashboard,
   MapPin,
   Package,
   Pencil,
   Plus,
-  Star,
+  ShoppingBag,
   Trash2,
   User,
-  X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { authClient } from "@/lib/auth-client";
-import { getProvinceOptions } from "@/lib/utils";
+import { ConsultIcon } from "@/components/icons/consult-icon";
 import { StoreNavbar } from "@/components/store-navbar";
-
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-  danger: "#b54a4a",
-};
+import { StoreFooter } from "@/components/store-footer";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
+import { Field, Input, Select, Textarea } from "@/components/ui/field";
+import { Breadcrumb, ErrorState, Skeleton } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
+import { authClient } from "@/lib/auth-client";
+import {
+  CANONICAL_SKIN_CONCERNS,
+  CANONICAL_SKIN_TYPES,
+  normalizeSkinType,
+  parseSkinConcerns,
+  serializeSkinConcerns,
+} from "@/lib/taxonomy";
+import { cn, getProvinceOptions, validateNepaliPhone } from "@/lib/utils";
 
 interface Address {
   id: string;
@@ -64,74 +61,93 @@ const emptyAddress = {
 
 export default function AccountPage() {
   const router = useRouter();
+  const { toast } = useToast();
   const { data: session, isPending } = authClient.useSession();
 
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileLoadError, setProfileLoadError] = useState("");
   const [profile, setProfile] = useState<{
     name: string;
     phone: string;
     skinType: string;
-    skinConcerns: string;
+    concerns: string[];
   }>({
     name: "",
     phone: "",
     skinType: "",
-    skinConcerns: "",
+    concerns: [],
   });
   const [profileSaving, setProfileSaving] = useState(false);
-  const [profileMessage, setProfileMessage] = useState("");
   const [profileError, setProfileError] = useState("");
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [addressesLoading, setAddressesLoading] = useState(true);
+  const [addressesError, setAddressesError] = useState("");
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [form, setForm] = useState({ ...emptyAddress });
   const [addressSaving, setAddressSaving] = useState(false);
   const [addressError, setAddressError] = useState("");
+  const [deleteAddressTarget, setDeleteAddressTarget] = useState<Address | null>(null);
+  const [deletingAddress, setDeletingAddress] = useState(false);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteEmail, setDeleteEmail] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const [showDeletePassword, setShowDeletePassword] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [deleting, setDeleting] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
   useEffect(() => {
     if (!isPending && !session) {
-      router.push("/sign-in?callbackUrl=/shop/account");
+      router.replace("/sign-in?callbackUrl=/shop/account");
     }
   }, [isPending, session, router]);
 
-  useEffect(() => {
-    if (!session?.user) return;
-    fetch("/api/profile")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data && !data.error) {
-          setProfile({
-            name: data.name ?? session.user.name ?? "",
-            phone: data.phone ?? "",
-            skinType: data.skinType ?? "",
-            skinConcerns: data.skinConcerns ?? "",
-          });
-        }
-      })
-      .catch(() => {
-        setProfile({
-          name: session.user.name ?? "",
-          phone: (session.user as { phone?: string | null }).phone ?? "",
-          skinType: "",
-          skinConcerns: "",
-        });
+  const userId = session?.user?.id;
+  const userName = session?.user?.name ?? "";
+
+  const loadProfile = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const res = await fetch("/api/profile", { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not load your profile.");
+      }
+      setProfileLoadError("");
+      setProfile({
+        name: data?.name ?? userName,
+        phone: data?.phone ?? "",
+        skinType: normalizeSkinType(data?.skinType) || "",
+        concerns: parseSkinConcerns(data?.skinConcerns),
       });
-  }, [session]);
+    } catch (err) {
+      setProfileLoadError(
+        err instanceof Error ? err.message : "Could not load your profile.",
+      );
+      setProfile((prev) => ({
+        ...prev,
+        name: prev.name || userName,
+      }));
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [userId, userName]);
 
   const loadAddresses = useCallback(async () => {
     try {
       const res = await fetch("/api/addresses", { cache: "no-store" });
-      const json = await res.json();
-      if (res.ok && Array.isArray(json)) setAddresses(json);
-    } catch {
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(json?.error || "Could not load saved addresses.");
+      }
+      setAddressesError("");
+      setAddresses(Array.isArray(json) ? json : []);
+    } catch (err) {
+      setAddressesError(
+        err instanceof Error ? err.message : "Could not load saved addresses.",
+      );
       setAddresses([]);
     } finally {
       setAddressesLoading(false);
@@ -139,48 +155,85 @@ export default function AccountPage() {
   }, []);
 
   useEffect(() => {
-    if (session?.user) loadAddresses();
-  }, [session, loadAddresses]);
+    if (userId) {
+      void loadProfile();
+      void loadAddresses();
+    }
+  }, [userId, loadProfile, loadAddresses]);
+
+  const toggleConcern = (concernId: string) => {
+    setProfile((prev) => ({
+      ...prev,
+      concerns: prev.concerns.includes(concernId)
+        ? prev.concerns.filter((c) => c !== concernId)
+        : [...prev.concerns, concernId],
+    }));
+  };
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    setProfileSaving(true);
     setProfileError("");
-    setProfileMessage("");
 
+    const trimmedName = profile.name.trim();
+    if (!trimmedName) {
+      setProfileError("Full name is required.");
+      return;
+    }
+    const trimmedPhone = profile.phone.trim();
+    if (trimmedPhone && !validateNepaliPhone(trimmedPhone)) {
+      setProfileError(
+        "Enter a valid Nepali phone number (e.g., +977-98XXXXXXXX) or leave it blank.",
+      );
+      return;
+    }
+
+    setProfileSaving(true);
     try {
+      const serializedConcerns = serializeSkinConcerns(profile.concerns);
       const res = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...profile,
+          name: trimmedName,
+          phone: trimmedPhone,
+          skinType: profile.skinType,
+          skinConcerns: serializedConcerns,
           ...(profile.skinType
             ? { onboardingCompleted: true, onboardingSkipped: false }
             : {}),
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to update profile");
-      setProfileMessage("Profile updated.");
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to update profile.");
+      }
+      toast({
+        tone: "success",
+        title: "Profile saved",
+        description: "Your skin profile and contact settings are updated.",
+      });
       router.refresh();
     } catch (err) {
-      setProfileError(err instanceof Error ? err.message : "Failed to update profile");
+      const msg =
+        err instanceof Error ? err.message : "Failed to update profile.";
+      setProfileError(msg);
+      toast({ tone: "error", title: "Could not save profile", description: msg });
     } finally {
       setProfileSaving(false);
     }
   };
 
-  const startNew = () => {
+  const startNewAddress = () => {
     setEditingId("new");
     setAddressError("");
     setForm({
       ...emptyAddress,
-      fullName: session?.user?.name ?? "",
-      phone: (session?.user as { phone?: string | null })?.phone ?? "",
+      fullName: profile.name || session?.user?.name || "",
+      phone: profile.phone || "",
     });
   };
 
-  const startEdit = (address: Address) => {
+  const startEditAddress = (address: Address) => {
     setEditingId(address.id);
     setAddressError("");
     setForm({
@@ -197,9 +250,17 @@ export default function AccountPage() {
 
   const saveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAddressSaving(true);
     setAddressError("");
+    if (!form.fullName.trim() || !form.address.trim() || !form.city.trim()) {
+      setAddressError("Please fill in recipient name, street address, and city.");
+      return;
+    }
+    if (!validateNepaliPhone(form.phone.trim())) {
+      setAddressError("Enter a valid Nepali phone number (e.g., +977-98XXXXXXXX).");
+      return;
+    }
 
+    setAddressSaving(true);
     try {
       const isNew = editingId === "new";
       const res = await fetch(
@@ -210,35 +271,66 @@ export default function AccountPage() {
           body: JSON.stringify(form),
         },
       );
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Failed to save address");
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Failed to save address.");
       setEditingId(null);
       await loadAddresses();
+      toast({
+        tone: "success",
+        title: isNew ? "Address added" : "Address updated",
+      });
     } catch (err) {
-      setAddressError(err instanceof Error ? err.message : "Failed to save address");
+      setAddressError(
+        err instanceof Error ? err.message : "Failed to save address.",
+      );
     } finally {
       setAddressSaving(false);
     }
   };
 
-  const deleteAddress = async (id: string) => {
-    if (!window.confirm("Delete this saved address?")) return;
-    const res = await fetch(`/api/addresses/${id}`, { method: "DELETE" });
-    if (res.ok) await loadAddresses();
+  const confirmDeleteAddress = async () => {
+    if (!deleteAddressTarget || deletingAddress) return;
+    setDeletingAddress(true);
+    try {
+      const res = await fetch(`/api/addresses/${deleteAddressTarget.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.error || "Could not delete address.");
+      }
+      setDeleteAddressTarget(null);
+      await loadAddresses();
+      toast({ tone: "success", title: "Address removed" });
+    } catch (err) {
+      toast({
+        tone: "error",
+        title: "Could not delete address",
+        description: err instanceof Error ? err.message : "Please try again.",
+      });
+    } finally {
+      setDeletingAddress(false);
+    }
   };
 
-  const makeDefault = async (id: string) => {
-    const res = await fetch(`/api/addresses/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isDefault: true }),
-    });
-    if (res.ok) await loadAddresses();
+  const makeDefaultAddress = async (id: string) => {
+    try {
+      const res = await fetch(`/api/addresses/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isDefault: true }),
+      });
+      if (!res.ok) throw new Error("Failed to set default address");
+      await loadAddresses();
+      toast({ tone: "success", title: "Default delivery address updated" });
+    } catch {
+      toast({ tone: "error", title: "Could not update default address" });
+    }
   };
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    setDeleting(true);
+    setDeletingAccount(true);
     setDeleteError("");
 
     try {
@@ -253,222 +345,387 @@ export default function AccountPage() {
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(json.error || "Failed to delete account");
+        throw new Error(json.error || "Failed to delete account.");
       }
 
-      // The server already revoked every session and cleared the cookie.
       await authClient.signOut().catch(() => undefined);
       router.replace("/");
       router.refresh();
     } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Failed to delete account");
-      setDeleting(false);
+      setDeleteError(
+        err instanceof Error ? err.message : "Failed to delete account.",
+      );
+      setDeletingAccount(false);
     }
   };
 
   if (isPending || !session?.user) {
     return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: C.bg }}>
-        <Loader2 className="w-8 h-8 animate-spin" style={{ color: C.primary }} />
+      <div className="min-h-screen flex flex-col bg-background text-foreground">
+        <StoreNavbar />
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6 space-y-6">
+          <Skeleton className="h-9 w-56" />
+          <Skeleton className="h-72 w-full rounded-2xl" />
+          <Skeleton className="h-56 w-full rounded-2xl" />
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen pb-20 font-sans" style={{ background: C.bg, color: C.text }}>
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
       <StoreNavbar />
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        <div className="flex items-center justify-between">
-          <Link
-            href="/shop"
-            className="flex items-center gap-2 text-xs font-semibold text-[#5A5F6B] hover:text-[#2D5A3D] transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to Shop
-          </Link>
-          <span className="text-xs font-semibold uppercase tracking-wider text-[#2D5A3D]">
-            Member Profile & Settings
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Link href="/shop/dashboard">
-            <Button variant="premium" className="rounded-xl font-semibold">
-              <Package className="w-4 h-4 mr-2" /> My Dashboard
-            </Button>
-          </Link>
-          <Link href="/shop/orders">
-            <Button variant="outline" className="rounded-xl">
-              <Package className="w-4 h-4 mr-2" /> My Orders
-            </Button>
-          </Link>
-          <Link href="/shop">
-            <Button variant="outline" className="rounded-xl">
-              <Star className="w-4 h-4 mr-2" /> Continue Shopping
-            </Button>
-          </Link>
-        </div>
+      <main
+        id="main-content"
+        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 pb-20 sm:px-6 lg:px-8 space-y-8"
+      >
+        <div>
+          <Breadcrumb
+            items={[
+              { label: "Shop", href: "/shop" },
+              { label: "Dashboard", href: "/shop/dashboard" },
+              { label: "Account & Settings" },
+            ]}
+            className="mb-3"
+          />
 
-        <Card className="glass-card rounded-2xl">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center gap-2 pb-3" style={{ borderBottom: `1px solid ${C.borderLight}` }}>
-              <User size={18} style={{ color: C.primary }} />
-              <h2 className="text-lg font-semibold">Profile</h2>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                Account & Skin Profile
+              </h1>
+              <p className="mt-1 text-sm text-text-secondary">
+                Manage your personal details, canonical skin taxonomy, delivery
+                addresses, and account security.
+              </p>
             </div>
-
-            <form onSubmit={saveProfile} className="space-y-4">
-              <div>
-                <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                  Full name
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={100}
-                  value={profile.name}
-                  onChange={(e) => setProfile({ ...profile, name: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none input-focus-glow"
-                  style={{ border: `1px solid ${C.border}`, background: "#fff", color: C.text }}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                    Email
-                  </label>
-                  <input
-                    type="email"
-                    readOnly
-                    value={session.user.email}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none"
-                    style={{ border: `1px solid ${C.border}`, background: C.bgWarm, color: C.textMuted }}
-                  />
-                </div>
-                <div>
-                  <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                    Phone
-                  </label>
-                  <input
-                    type="tel"
-                    value={profile.phone}
-                    onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-                    placeholder="+977-98XXXXXXXX"
-                    className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none input-focus-glow"
-                    style={{ border: `1px solid ${C.border}`, background: "#fff", color: C.text }}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                    Skin Type
-                  </label>
-                  <select
-                    value={profile.skinType}
-                    onChange={(e) => setProfile({ ...profile, skinType: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none input-focus-glow"
-                    style={{ border: `1px solid ${C.border}`, background: "#fff", color: C.text }}
-                  >
-                    <option value="">Select Skin Type</option>
-                    <option value="normal">Normal</option>
-                    <option value="dry">Dry</option>
-                    <option value="oily">Oily</option>
-                    <option value="combination">Combination</option>
-                    <option value="sensitive">Sensitive</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-sm font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                    Skin Concerns
-                  </label>
-                  <input
-                    type="text"
-                    value={profile.skinConcerns}
-                    onChange={(e) => setProfile({ ...profile, skinConcerns: e.target.value })}
-                    placeholder="e.g. acne, hyperpigmentation, dryness"
-                    className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none input-focus-glow"
-                    style={{ border: `1px solid ${C.border}`, background: "#fff", color: C.text }}
-                  />
-                </div>
-              </div>
-
-              {profileError && (
-                <p className="text-sm" style={{ color: C.danger }}>{profileError}</p>
-              )}
-              {profileMessage && (
-                <p className="text-sm" style={{ color: C.primary }}>{profileMessage}</p>
-              )}
-
-              <Button type="submit" variant="premium" disabled={profileSaving} className="rounded-xl">
-                {profileSaving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Check className="w-4 h-4 mr-2" />}
-                Save Profile
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" href="/shop/dashboard">
+                <LayoutDashboard className="size-4" aria-hidden="true" />
+                Dashboard
               </Button>
-            </form>
+              <Button variant="outline" size="sm" href="/shop/orders">
+                <Package className="size-4" aria-hidden="true" />
+                Orders
+              </Button>
+              <Button variant="outline" size="sm" href="/shop">
+                <ShoppingBag className="size-4" aria-hidden="true" />
+                Shop
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Profile & Skin Taxonomy */}
+        <Card>
+          <CardHeader className="border-b border-border-light pb-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex size-9 items-center justify-center rounded-xl bg-muted text-primary">
+                  <User className="size-4.5" aria-hidden="true" />
+                </span>
+                <div>
+                  <CardTitle>Personal & Skin Profile</CardTitle>
+                  <p className="text-xs text-text-secondary mt-0.5">
+                    Used to tailor catalog sorting, AI Consult context, and
+                    routine compatibility.
+                  </p>
+                </div>
+              </div>
+              <Button variant="ghost" size="sm" href="/onboarding">
+                <ConsultIcon className="size-3.5 text-accent" aria-hidden="true" />
+                Guided quiz
+              </Button>
+            </div>
+          </CardHeader>
+
+          <CardContent className="pt-5">
+            {profileLoading ? (
+              <div className="space-y-4">
+                <Skeleton className="h-11 w-full" />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Skeleton className="h-11 w-full" />
+                  <Skeleton className="h-11 w-full" />
+                </div>
+                <Skeleton className="h-24 w-full" />
+              </div>
+            ) : (
+              <form onSubmit={saveProfile} className="space-y-5">
+                {profileLoadError && (
+                  <ErrorState
+                    title="Profile loaded partially"
+                    message={profileLoadError}
+                    onRetry={() => {
+                      setProfileLoading(true);
+                      setProfileLoadError("");
+                      void loadProfile();
+                    }}
+                  />
+                )}
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Full Name" required>
+                    {({ id, describedBy, invalid }) => (
+                      <Input
+                        id={id}
+                        aria-describedby={describedBy}
+                        aria-invalid={invalid || undefined}
+                        required
+                        maxLength={100}
+                        autoComplete="name"
+                        value={profile.name}
+                        onChange={(e) =>
+                          setProfile((p) => ({ ...p, name: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+
+                  <Field
+                    label="Email Address"
+                    hint="Managed by your sign-in provider."
+                  >
+                    {({ id, describedBy }) => (
+                      <Input
+                        id={id}
+                        aria-describedby={describedBy}
+                        type="email"
+                        readOnly
+                        value={session.user.email}
+                        className="bg-muted text-text-secondary cursor-default"
+                      />
+                    )}
+                  </Field>
+
+                  <Field
+                    label="Phone Number"
+                    hint="Used as default for Cash on Delivery updates."
+                  >
+                    {({ id, describedBy }) => (
+                      <Input
+                        id={id}
+                        aria-describedby={describedBy}
+                        type="tel"
+                        autoComplete="tel"
+                        placeholder="+977-98XXXXXXXX"
+                        value={profile.phone}
+                        onChange={(e) =>
+                          setProfile((p) => ({ ...p, phone: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+
+                  <Field label="Skin Type">
+                    {({ id, describedBy }) => (
+                      <Select
+                        id={id}
+                        aria-describedby={describedBy}
+                        value={profile.skinType}
+                        onChange={(e) =>
+                          setProfile((p) => ({
+                            ...p,
+                            skinType: e.target.value,
+                          }))
+                        }
+                      >
+                        <option value="">Select skin type</option>
+                        {CANONICAL_SKIN_TYPES.map((type) => (
+                          <option key={type.id} value={type.id}>
+                            {type.label}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                </div>
+
+                <div>
+                  <span className="block text-xs font-semibold text-foreground">
+                    Skin Concerns
+                  </span>
+                  <p className="mt-0.5 text-xs text-text-secondary">
+                    Select any concerns you want prioritized across product
+                    discovery and recommendations.
+                  </p>
+                  <div
+                    role="group"
+                    aria-label="Skin concerns"
+                    className="mt-3 flex flex-wrap gap-2"
+                  >
+                    {CANONICAL_SKIN_CONCERNS.map((concern) => {
+                      const active = profile.concerns.includes(concern.id);
+                      return (
+                        <button
+                          key={concern.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleConcern(concern.id)}
+                          className={cn(
+                            "inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
+                            active
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border bg-card text-text-secondary hover:border-border-strong hover:text-foreground",
+                          )}
+                        >
+                          {active && (
+                            <Check className="size-3.5" aria-hidden="true" />
+                          )}
+                          {concern.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {profileError && (
+                  <p
+                    role="alert"
+                    className="rounded-xl border border-status-danger-fg/25 bg-status-danger-bg px-3.5 py-2.5 text-xs font-medium text-status-danger-fg"
+                  >
+                    {profileError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end border-t border-border-light pt-4">
+                  <Button type="submit" loading={profileSaving}>
+                    <Check className="size-4" aria-hidden="true" />
+                    Save Profile
+                  </Button>
+                </div>
+              </form>
+            )}
           </CardContent>
         </Card>
 
-        <Card className="glass-card rounded-2xl">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3" style={{ borderBottom: `1px solid ${C.borderLight}` }}>
-              <div className="flex items-center gap-2">
-                <MapPin size={18} style={{ color: C.primary }} />
-                <h2 className="text-lg font-semibold">Saved Addresses</h2>
+        {/* Saved Addresses */}
+        <Card>
+          <CardHeader className="border-b border-border-light pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex size-9 items-center justify-center rounded-xl bg-muted text-primary">
+                  <MapPin className="size-4.5" aria-hidden="true" />
+                </span>
+                <div>
+                  <CardTitle>Saved Delivery Addresses</CardTitle>
+                  <p className="text-xs text-text-secondary mt-0.5">
+                    Reuse saved Nepal addresses for faster COD checkout.
+                  </p>
+                </div>
               </div>
               {editingId === null && (
-                <Button type="button" variant="outline" size="sm" className="rounded-xl" onClick={startNew}>
-                  <Plus className="w-4 h-4 mr-1.5" /> Add address
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={startNewAddress}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                  Add Address
                 </Button>
               )}
             </div>
+          </CardHeader>
 
+          <CardContent className="pt-5 space-y-4">
             {addressesLoading ? (
-              <div className="flex justify-center py-6">
-                <Loader2 className="w-6 h-6 animate-spin" style={{ color: C.primary }} />
+              <div className="space-y-3">
+                <Skeleton className="h-24 w-full rounded-xl" />
+                <Skeleton className="h-24 w-full rounded-xl" />
               </div>
+            ) : addressesError ? (
+              <ErrorState
+                title="Could not load addresses"
+                message={addressesError}
+                onRetry={() => {
+                  setAddressesLoading(true);
+                  setAddressesError("");
+                  void loadAddresses();
+                }}
+              />
             ) : addresses.length === 0 && editingId === null ? (
-              <p className="text-sm" style={{ color: C.textSecondary }}>
-                No saved addresses yet. Add one to make checkout faster.
-              </p>
+              <div className="rounded-xl border border-dashed border-border bg-muted/40 px-5 py-8 text-center">
+                <p className="text-sm font-medium text-foreground">
+                  No saved addresses yet
+                </p>
+                <p className="mt-1 text-xs text-text-secondary">
+                  Add a home or office address to prefill checkout.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-4"
+                  onClick={startNewAddress}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                  Add your first address
+                </Button>
+              </div>
             ) : (
               <div className="space-y-3">
                 {addresses.map((address) => (
                   <div
                     key={address.id}
-                    className="rounded-xl p-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3"
-                    style={{ background: C.primaryGhost, border: `1px solid ${C.borderLight}` }}
+                    className="flex flex-col gap-3 rounded-xl border border-border bg-muted/35 p-4 sm:flex-row sm:items-start sm:justify-between"
                   >
-                    <div className="text-sm">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold" style={{ color: C.text }}>{address.label}</span>
+                    <div className="min-w-0 space-y-1 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-foreground">
+                          {address.label}
+                        </span>
                         {address.isDefault && (
-                          <span
-                            className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide"
-                            style={{ background: C.primary, color: "#fff" }}
-                          >
-                            Default
-                          </span>
+                          <Badge variant="success">Default</Badge>
                         )}
                       </div>
-                      <p className="mt-1 font-medium" style={{ color: C.text }}>{address.fullName}</p>
-                      <p style={{ color: C.textSecondary }}>
-                        {[address.address, address.city, address.state, address.postalCode]
+                      <p className="font-medium text-foreground">
+                        {address.fullName}
+                      </p>
+                      <p className="text-xs text-text-secondary leading-relaxed">
+                        {[
+                          address.address,
+                          address.city,
+                          address.state,
+                          address.postalCode,
+                        ]
                           .filter(Boolean)
                           .join(", ")}
                       </p>
-                      <p style={{ color: C.textSecondary }}>{address.phone}</p>
+                      <p className="font-mono text-xs text-text-muted tabular-nums">
+                        {address.phone}
+                      </p>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       {!address.isDefault && (
-                        <Button type="button" variant="ghost" size="sm" className="rounded-lg" onClick={() => makeDefault(address.id)}>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void makeDefaultAddress(address.id)}
+                        >
                           Set default
                         </Button>
                       )}
-                      <Button type="button" variant="ghost" size="icon-sm" className="rounded-lg" onClick={() => startEdit(address)} aria-label="Edit address">
-                        <Pencil className="w-4 h-4" />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        onClick={() => startEditAddress(address)}
+                        aria-label={`Edit ${address.label} address`}
+                      >
+                        <Pencil className="size-3.5" aria-hidden="true" />
                       </Button>
-                      <Button type="button" variant="ghost" size="icon-sm" className="rounded-lg" onClick={() => deleteAddress(address.id)} aria-label="Delete address">
-                        <Trash2 className="w-4 h-4" style={{ color: C.danger }} />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => setDeleteAddressTarget(address)}
+                        aria-label={`Delete ${address.label} address`}
+                        className="text-status-danger-fg hover:bg-status-danger-bg hover:text-status-danger-fg"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
                       </Button>
                     </div>
                   </div>
@@ -479,124 +736,152 @@ export default function AccountPage() {
             {editingId !== null && (
               <form
                 onSubmit={saveAddress}
-                className="rounded-xl p-4 space-y-3"
-                style={{ background: "#fff", border: `1px solid ${C.border}` }}
+                className="rounded-2xl border border-border bg-card p-4 sm:p-5 space-y-4"
               >
-                <h3 className="text-sm font-bold">
-                  {editingId === "new" ? "New address" : "Edit address"}
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>Label</label>
-                    <input
-                      type="text"
-                      maxLength={40}
-                      value={form.label}
-                      onChange={(e) => setForm({ ...form, label: e.target.value })}
-                      placeholder="Home, Office..."
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none"
-                      style={{ border: `1px solid ${C.border}`, color: C.text }}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>Full name *</label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={100}
-                      value={form.fullName}
-                      onChange={(e) => setForm({ ...form, fullName: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none"
-                      style={{ border: `1px solid ${C.border}`, color: C.text }}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>Phone *</label>
-                    <input
-                      type="tel"
-                      required
-                      value={form.phone}
-                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                      placeholder="+977-98XXXXXXXX"
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none"
-                      style={{ border: `1px solid ${C.border}`, color: C.text }}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>City *</label>
-                    <input
-                      type="text"
-                      required
-                      value={form.city}
-                      onChange={(e) => setForm({ ...form, city: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none"
-                      style={{ border: `1px solid ${C.border}`, color: C.text }}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>Province</label>
-                    <select
-                      value={form.state}
-                      onChange={(e) => setForm({ ...form, state: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none cursor-pointer"
-                      style={{
-                        border: `1px solid ${C.border}`,
-                        color: C.text,
-                        background: "rgba(255,255,255,0.72)",
-                      }}
-                    >
-                      <option value="">Select province</option>
-                      {getProvinceOptions(form.state).map((province) => (
-                        <option key={province} value={province}>
-                          {province}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>Postal code</label>
-                    <input
-                      type="text"
-                      value={form.postalCode}
-                      onChange={(e) => setForm({ ...form, postalCode: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg text-sm outline-none"
-                      style={{ border: `1px solid ${C.border}`, color: C.text }}
-                    />
-                  </div>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {editingId === "new" ? "New Delivery Address" : "Edit Address"}
+                  </h3>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setEditingId(null)}
+                  >
+                    Cancel
+                  </Button>
                 </div>
 
-                <div>
-                  <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>Street address *</label>
-                  <textarea
-                    required
-                    rows={2}
-                    value={form.address}
-                    onChange={(e) => setForm({ ...form, address: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg text-sm outline-none"
-                    style={{ border: `1px solid ${C.border}`, color: C.text }}
-                  />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Address Label">
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        maxLength={40}
+                        placeholder="Home, Office…"
+                        value={form.label}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, label: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+                  <Field label="Recipient Name" required>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        required
+                        maxLength={100}
+                        value={form.fullName}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, fullName: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+                  <Field label="Phone Number" required>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        type="tel"
+                        required
+                        placeholder="+977-98XXXXXXXX"
+                        value={form.phone}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, phone: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+                  <Field label="City" required>
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        required
+                        value={form.city}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, city: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+                  <Field label="Province">
+                    {({ id }) => (
+                      <Select
+                        id={id}
+                        value={form.state}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, state: e.target.value }))
+                        }
+                      >
+                        <option value="">Select province</option>
+                        {getProvinceOptions(form.state).map((province) => (
+                          <option key={province} value={province}>
+                            {province}
+                          </option>
+                        ))}
+                      </Select>
+                    )}
+                  </Field>
+                  <Field label="Postal Code">
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        value={form.postalCode}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, postalCode: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
                 </div>
 
-                <label className="flex items-center gap-2 text-sm" style={{ color: C.textSecondary }}>
+                <Field label="Street Address & Landmark" required>
+                  {({ id }) => (
+                    <Textarea
+                      id={id}
+                      required
+                      rows={2}
+                      value={form.address}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, address: e.target.value }))
+                      }
+                    />
+                  )}
+                </Field>
+
+                <label className="inline-flex min-h-10 items-center gap-2.5 text-sm text-text-secondary cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={form.isDefault}
-                    onChange={(e) => setForm({ ...form, isDefault: e.target.checked })}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, isDefault: e.target.checked }))
+                    }
+                    className="size-4 rounded accent-primary"
                   />
-                  Use as my default address
+                  Use as my default delivery address
                 </label>
 
                 {addressError && (
-                  <p className="text-sm" style={{ color: C.danger }}>{addressError}</p>
+                  <p
+                    role="alert"
+                    className="text-xs font-medium text-status-danger-fg"
+                  >
+                    {addressError}
+                  </p>
                 )}
 
-                <div className="flex gap-2">
-                  <Button type="submit" variant="premium" size="sm" disabled={addressSaving} className="rounded-lg">
-                    {addressSaving ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Check className="w-4 h-4 mr-1.5" />}
-                    Save address
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button type="submit" size="sm" loading={addressSaving}>
+                    <Check className="size-4" aria-hidden="true" />
+                    Save Address
                   </Button>
-                  <Button type="button" variant="outline" size="sm" className="rounded-lg" onClick={() => setEditingId(null)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditingId(null)}
+                  >
                     Cancel
                   </Button>
                 </div>
@@ -605,168 +890,160 @@ export default function AccountPage() {
           </CardContent>
         </Card>
 
-        <Card
-          className="glass-card rounded-2xl"
-          style={{ borderColor: "rgba(181, 74, 74, 0.28)" }}
-        >
-          <CardContent className="p-6 space-y-4">
-            <div
-              className="flex items-center gap-2 pb-3"
-              style={{ borderBottom: `1px solid ${C.borderLight}` }}
-            >
-              <AlertTriangle size={18} style={{ color: C.danger }} />
-              <h2 className="text-lg font-semibold" style={{ color: C.danger }}>
-                Delete account
-              </h2>
+        {/* Danger Zone — Account Deletion */}
+        <Card className="border-status-danger-fg/30">
+          <CardHeader className="border-b border-border-light pb-4">
+            <div className="flex items-center gap-2.5 text-status-danger-fg">
+              <AlertTriangle className="size-4.5" aria-hidden="true" />
+              <CardTitle className="text-status-danger-fg">
+                Delete Account
+              </CardTitle>
             </div>
-            <p className="text-sm leading-relaxed" style={{ color: C.textSecondary }}>
-              Permanently delete your profile, saved addresses, reviews, routines,
-              wishlist, cart, notifications and sign-in access. Orders required for
-              accounting and dispute handling are retained without delivery details.
-              You must complete or cancel any active order first.
+          </CardHeader>
+          <CardContent className="pt-5 space-y-4">
+            <p className="text-sm text-text-secondary leading-relaxed max-w-2xl">
+              Permanently delete your profile, saved addresses, reviews,
+              routines, wishlist, bag, notifications, and sign-in access.
+              Completed orders required for accounting and dispute resolution
+              are retained with personal delivery details removed. Any active
+              orders must be completed or cancelled first.
             </p>
             <Button
               type="button"
-              variant="outline"
-              className="rounded-xl"
-              style={{ borderColor: C.danger, color: C.danger }}
+              variant="destructive"
               onClick={() => {
                 setDeleteOpen(true);
                 setDeleteError("");
                 setDeleteConfirm("");
-                // Prefill: an empty-but-placeholdered field made submit fail silently.
-                setDeleteEmail(session?.user.email ?? "");
+                setDeleteEmail(session.user.email ?? "");
                 setDeletePassword("");
                 setShowDeletePassword(false);
               }}
             >
-              <Trash2 className="w-4 h-4 mr-2" /> Delete my account
+              <Trash2 className="size-4" aria-hidden="true" />
+              Delete My Account
             </Button>
           </CardContent>
         </Card>
       </main>
 
-      {deleteOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: "rgba(15, 23, 42, 0.5)" }}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-account-title"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 id="delete-account-title" className="text-lg font-bold" style={{ color: C.danger }}>
-                  Delete your account permanently?
-                </h3>
-                <p className="text-xs mt-1" style={{ color: C.textSecondary }}>
-                  This cannot be undone. Your sign-in access and personal data will be removed.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setDeleteOpen(false)}
-                disabled={deleting}
-                className="p-1 rounded-lg"
-                style={{ color: C.textMuted }}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      <StoreFooter />
 
-            <form onSubmit={handleDeleteAccount} className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                  Type DELETE to confirm
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={deleteConfirm}
-                  onChange={(e) => setDeleteConfirm(e.target.value)}
-                  placeholder="DELETE"
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none"
-                  style={{ border: `1px solid ${C.border}`, color: C.text }}
+      <ConfirmDialog
+        open={Boolean(deleteAddressTarget)}
+        onClose={() => {
+          if (!deletingAddress) setDeleteAddressTarget(null);
+        }}
+        onConfirm={confirmDeleteAddress}
+        title="Remove saved address?"
+        description={
+          deleteAddressTarget
+            ? `Remove "${deleteAddressTarget.label}" (${deleteAddressTarget.address}, ${deleteAddressTarget.city}) from your address book?`
+            : ""
+        }
+        confirmLabel="Remove address"
+        tone="destructive"
+        busy={deletingAddress}
+      />
+
+      <Dialog
+        open={deleteOpen}
+        onClose={() => {
+          if (!deletingAccount) setDeleteOpen(false);
+        }}
+        title="Delete your account permanently?"
+        description="This action cannot be undone. Your sign-in access and personal data will be erased."
+        maxWidthClass="max-w-md"
+      >
+        <form id="delete-account-form" onSubmit={handleDeleteAccount} className="space-y-4">
+          <Field label='Type "DELETE" to confirm' required>
+            {({ id }) => (
+              <Input
+                id={id}
+                required
+                value={deleteConfirm}
+                onChange={(e) => setDeleteConfirm(e.target.value)}
+                placeholder="DELETE"
+              />
+            )}
+          </Field>
+
+          <Field label="Confirm your email" required>
+            {({ id }) => (
+              <Input
+                id={id}
+                type="email"
+                required
+                value={deleteEmail}
+                onChange={(e) => setDeleteEmail(e.target.value)}
+                placeholder={session.user.email}
+              />
+            )}
+          </Field>
+
+          <Field
+            label="Password (for email/password accounts)"
+            hint="OAuth-only accounts must have signed in within the last 15 minutes."
+          >
+            {({ id, describedBy }) => (
+              <div className="relative">
+                <Input
+                  id={id}
+                  aria-describedby={describedBy}
+                  type={showDeletePassword ? "text" : "password"}
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder="Leave blank if using Google/Apple sign-in"
+                  className="pr-11"
                 />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                  Confirm your email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={deleteEmail}
-                  onChange={(e) => setDeleteEmail(e.target.value)}
-                  placeholder={session.user.email}
-                  className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none"
-                  style={{ border: `1px solid ${C.border}`, color: C.text }}
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                  Password (email/password accounts)
-                </label>
-                <div className="relative">
-                  <input
-                    type={showDeletePassword ? "text" : "password"}
-                    value={deletePassword}
-                    onChange={(e) => setDeletePassword(e.target.value)}
-                    placeholder="Leave blank for Google-only accounts"
-                    className="w-full pl-3.5 pr-11 py-2.5 rounded-xl text-sm outline-none"
-                    style={{ border: `1px solid ${C.border}`, color: C.text }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowDeletePassword((v) => !v)}
-                    aria-label={showDeletePassword ? "Hide password" : "Show password"}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 transition-colors"
-                    style={{ color: C.textMuted }}
-                  >
-                    {showDeletePassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </div>
-                <p className="text-[11px] mt-1" style={{ color: C.textMuted }}>
-                  Google-only accounts must have signed in within the last 15 minutes.
-                </p>
-              </div>
-
-              {deleteError && (
-                <p className="text-sm" style={{ color: C.danger }}>{deleteError}</p>
-              )}
-
-              <div className="flex justify-end gap-2 pt-1">
-                <Button
+                <button
                   type="button"
-                  variant="outline"
-                  className="rounded-xl"
-                  disabled={deleting}
-                  onClick={() => setDeleteOpen(false)}
+                  onClick={() => setShowDeletePassword((v) => !v)}
+                  aria-label={showDeletePassword ? "Hide password" : "Show password"}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
                 >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  className="rounded-xl"
-                  disabled={deleting || deleteConfirm !== "DELETE"}
-                  style={{ background: C.danger, color: "#fff" }}
-                >
-                  {deleting ? (
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  {showDeletePassword ? (
+                    <EyeOff className="size-4" aria-hidden="true" />
                   ) : (
-                    <Trash2 className="w-4 h-4 mr-2" />
+                    <Eye className="size-4" aria-hidden="true" />
                   )}
-                  Delete permanently
-                </Button>
+                </button>
               </div>
-            </form>
+            )}
+          </Field>
+
+          {deleteError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-status-danger-fg/25 bg-status-danger-bg px-3.5 py-2.5 text-xs font-medium text-status-danger-fg"
+            >
+              {deleteError}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={deletingAccount}
+              onClick={() => setDeleteOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="destructive"
+              size="sm"
+              loading={deletingAccount}
+              disabled={deletingAccount || deleteConfirm !== "DELETE"}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+              Delete Permanently
+            </Button>
           </div>
-        </div>
-      )}
+        </form>
+      </Dialog>
     </div>
   );
 }

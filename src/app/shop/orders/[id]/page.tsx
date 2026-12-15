@@ -25,11 +25,18 @@ export default async function OrderDetailPage({ params }: Props) {
           product: {
             include: {
               images: { orderBy: { isPrimary: "desc" } },
-              seller: { select: { storeName: true } },
+              seller: { select: { storeName: true, storeSlug: true } },
             },
           },
         },
       },
+      fulfillments: {
+        include: {
+          seller: { select: { storeName: true, storeSlug: true } },
+        },
+        orderBy: { createdAt: "asc" },
+      },
+      events: { orderBy: { createdAt: "asc" } },
     },
   });
 
@@ -40,8 +47,13 @@ export default async function OrderDetailPage({ params }: Props) {
     orderNumber: order.orderNumber,
     status: order.status,
     paymentStatus: order.paymentStatus,
+    paymentProvider: order.paymentProvider,
     refundStatus: order.refundStatus,
+    subtotal: Number(order.subtotal),
+    shippingFee: Number(order.shippingFee),
+    discount: Number(order.discount),
     totalAmount: Number(order.totalAmount),
+    refundAmount: order.refundAmount !== null ? Number(order.refundAmount) : null,
     shippingAddress: order.shippingAddress,
     latitude: order.latitude,
     longitude: order.longitude,
@@ -49,8 +61,12 @@ export default async function OrderDetailPage({ params }: Props) {
     notes: order.notes,
     trackingNumber: order.trackingNumber,
     carrier: order.carrier,
+    confirmedAt: order.confirmedAt?.toISOString() ?? null,
+    shippedAt: order.shippedAt?.toISOString() ?? null,
+    deliveredAt: order.deliveredAt?.toISOString() ?? null,
     cancelledAt: order.cancelledAt?.toISOString() ?? null,
     cancelReason: order.cancelReason,
+    returnReason: order.returnReason,
     refundReason: order.refundReason,
     refundRequestedAt: order.refundRequestedAt?.toISOString() ?? null,
     refundedAt: order.refundedAt?.toISOString() ?? null,
@@ -60,13 +76,30 @@ export default async function OrderDetailPage({ params }: Props) {
     items: order.items.map((item) => ({
       id: item.id,
       quantity: item.quantity,
-      price: Number(item.price),
+      price: Number(item.priceSnapshot ?? item.price),
       product: {
-        title: item.product.title,
+        title: item.titleSnapshot || item.product.title,
         slug: item.product.slug,
-        image: item.product.images[0]?.url ?? null,
+        image: item.imageSnapshot ?? item.product.images[0]?.url ?? null,
         seller: item.product.seller.storeName,
+        sellerSlug: item.product.seller.storeSlug,
       },
+    })),
+    fulfillments: order.fulfillments.map((f) => ({
+      id: f.id,
+      status: f.status,
+      carrier: f.carrier,
+      trackingNumber: f.trackingNumber,
+      shippedAt: f.shippedAt?.toISOString() ?? null,
+      deliveredAt: f.deliveredAt?.toISOString() ?? null,
+      sellerName: f.seller.storeName,
+      sellerSlug: f.seller.storeSlug,
+    })),
+    events: order.events.map((ev) => ({
+      id: ev.id,
+      event: ev.event,
+      note: ev.note,
+      createdAt: ev.createdAt.toISOString(),
     })),
   };
 

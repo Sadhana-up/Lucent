@@ -193,15 +193,21 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
+    const orderNumber = searchParams.get("orderNumber")?.trim() || "";
     const pagination = parsePagination(searchParams, { defaultLimit: 20, maxLimit: 50 });
     if (!pagination) {
       return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
     }
     const { page, limit, skip } = pagination;
 
+    const where = {
+      customerId: session.user.id,
+      ...(orderNumber ? { orderNumber } : {}),
+    };
+
     const [orders, total] = await Promise.all([
       prisma.order.findMany({
-        where: { customerId: session.user.id },
+        where,
         include: {
           items: {
             include: {
@@ -221,6 +227,9 @@ export async function GET(request: NextRequest) {
               carrier: true,
               deliveredAt: true,
               cashCollectedAt: true,
+              seller: {
+                select: { storeName: true, storeSlug: true },
+              },
             },
           },
         },
@@ -228,7 +237,7 @@ export async function GET(request: NextRequest) {
         skip,
         take: limit,
       }),
-      prisma.order.count({ where: { customerId: session.user.id } }),
+      prisma.order.count({ where }),
     ]);
 
     return NextResponse.json({ orders, total, page, limit, totalPages: Math.ceil(total / limit) });

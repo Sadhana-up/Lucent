@@ -36,7 +36,7 @@ export function deriveParentOrderStatus(
   previousStatus: string,
   refundStatus: string,
 ): string {
-  if (refundStatus === "REFUNDED") return "REFUNDED";
+  if (refundStatus === "REFUNDED" || previousStatus === "REFUNDED") return "REFUNDED";
   if (previousStatus === "RETURN_REQUESTED") return "RETURN_REQUESTED";
   if (previousStatus === "RETURNED") return "RETURNED";
 
@@ -152,6 +152,9 @@ export type SellerOrderItem = {
   id: string;
   quantity: number;
   price: number;
+  titleSnapshot: string;
+  priceSnapshot: number;
+  imageSnapshot: string | null;
   product: {
     id: string;
     title: string;
@@ -168,6 +171,10 @@ export type SellerOrder = {
   orderStatus: string;
   paymentStatus: string;
   paymentProvider: string | null;
+  subtotal: number;
+  shippingFee: number;
+  discount: number;
+  currency: string;
   totalAmount: number;
   sellerSubtotal: number;
   shippingAddress: string;
@@ -185,6 +192,8 @@ export type SellerOrder = {
   cancelReason: string | null;
   refundStatus: string;
   refundReason: string | null;
+  returnReason: string | null;
+  refundAmount: number | null;
   refundRequestedAt: string | null;
   refundedAt: string | null;
   returnRequestedAt: string | null;
