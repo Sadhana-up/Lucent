@@ -47,6 +47,7 @@ describe("order service integration", { skip: !TEST_DB }, () => {
     await prisma.notification.deleteMany();
     await prisma.idempotencyKey.deleteMany();
     await prisma.apiRateLimit.deleteMany();
+    await prisma.review.deleteMany();
     await prisma.order.deleteMany();
     await prisma.product.deleteMany();
     await prisma.sellerProfile.deleteMany();
@@ -437,5 +438,106 @@ describe("order service integration", { skip: !TEST_DB }, () => {
     const blocked = await rateLimitDb(key, { max: 2, windowMs: 60_000 });
     assert.equal(blocked.allowed, false);
     assert.ok(blocked.retryAfterMs > 0);
+  });
+
+  test("seller order projection hides other sellers' items and buyer email", async () => {
+    const sellerA = await seedSeller(5);
+    const sellerB = await seedSeller(5);
+    const customer = await seedCustomer();
+    const result = await service.createCodOrder(
+      orderInput(
+        customer.id,
+        [
+          { productId: sellerA.product.id, quantity: 1 },
+          { productId: sellerB.product.id, quantity: 2 },
+        ],
+        "test_seller_projection_1",
+      ),
+    );
+    const { serializeSellerOrder } = await import("../../src/lib/seller-order");
+    const projected = serializeSellerOrder(result.order, sellerA.profile.id);
+    assert.equal(projected.items.length, 1);
+    assert.equal(projected.items[0].product.id, sellerA.product.id);
+    assert.deepEqual(projected.customer, { name: customer.name });
+    assert.equal("email" in projected.customer, false);
+    assert.equal(JSON.stringify(projected).includes(customer.email), false);
+  });
+
+  test("concurrent COD cash collections flip a multi-seller order to PAID", async () => {
+    const sellerA = await seedSeller(5);
+    const sellerB = await seedSeller(5);
+    const customer = await seedCustomer();
+    const result = await service.createCodOrder(
+      orderInput(
+        customer.id,
+        [
+          { productId: sellerA.product.id, quantity: 1 },
+          { productId: sellerB.product.id, quantity: 1 },
+        ],
+        "test_concurrent_cash_1",
+      ),
+    );
+
+    for (const seller of [sellerA, sellerB]) {
+      for (const status of ["CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED"]) {
+        await service.sellerUpdateFulfillment({
+          orderId: result.order.id,
+          sellerId: seller.profile.id,
+          actorId: seller.user.id,
+          action: "set_status",
+          status,
+        });
+      }
+    }
+
+    await Promise.all([
+      service.markCodCashCollected({
+        orderId: result.order.id,
+        sellerId: sellerA.profile.id,
+        actorId: sellerA.user.id,
+      }),
+      service.markCodCashCollected({
+        orderId: result.order.id,
+        sellerId: sellerB.profile.id,
+        actorId: sellerB.user.id,
+      }),
+    ]);
+
+    const order = await prisma.order.findUnique({
+      where: { id: result.order.id },
+      include: { fulfillments: true },
+    });
+    assert.equal(order.paymentStatus, "PAID");
+    assert.ok(order.paidAt);
+    assert.equal(order.fulfillments.every((row: any) => row.cashCollectedAt !== null), true);
+  });
+
+  test("concurrent review submissions create a single review row", async () => {
+    const seller = await seedSeller(5);
+    const customer = await seedCustomer();
+    const { upsertProductReview } = await import("../../src/lib/reviews");
+
+    const [first, second] = await Promise.all([
+      upsertProductReview({
+        productId: seller.product.id,
+        userId: customer.id,
+        rating: 5,
+        comment: "Great",
+        orderItemId: null,
+      }),
+      upsertProductReview({
+        productId: seller.product.id,
+        userId: customer.id,
+        rating: 4,
+        comment: "Updated",
+        orderItemId: null,
+      }),
+    ]);
+
+    assert.equal(first.review.id, second.review.id);
+    const count = await prisma.review.count({
+      where: { productId: seller.product.id, userId: customer.id },
+    });
+    assert.equal(count, 1);
   });
 });

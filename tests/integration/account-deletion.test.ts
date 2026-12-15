@@ -448,6 +448,43 @@ describe("account deletion integration", { skip: !TEST_DB }, () => {
     assert.equal(user.email, seller.user.email);
   });
 
+  test("AI cleanup is not marked DONE when the backend URL is missing", async () => {
+    const user = await prisma.user.create({
+      data: {
+        name: "Cleanup User",
+        email: `cleanup-${Date.now()}@test.local`,
+        role: "customer",
+      },
+    });
+    await prisma.outboxEvent.create({
+      data: {
+        type: "account.ai_cleanup",
+        dedupeKey: `account:${user.id}:ai-cleanup`,
+        payload: { userId: user.id },
+        availableAt: new Date(Date.now() - 1000),
+      },
+    });
+    const previousUrl = process.env.CHAT_BACKEND_URL;
+    const previousKey = process.env.INTERNAL_API_KEY;
+    delete process.env.CHAT_BACKEND_URL;
+    process.env.INTERNAL_API_KEY = "test-key";
+    try {
+      await outbox.processOutboxBatch(20);
+    } finally {
+      if (previousUrl !== undefined) process.env.CHAT_BACKEND_URL = previousUrl;
+      else delete process.env.CHAT_BACKEND_URL;
+      if (previousKey !== undefined) process.env.INTERNAL_API_KEY = previousKey;
+      else delete process.env.INTERNAL_API_KEY;
+    }
+    const event = await prisma.outboxEvent.findUnique({
+      where: { dedupeKey: `account:${user.id}:ai-cleanup` },
+    });
+    assert.notEqual(event.status, "DONE");
+    assert.equal(event.status, "FAILED");
+    assert.equal(event.attempts, 1);
+    assert.match(event.lastError ?? "", /CHAT_BACKEND_URL/);
+  });
+
   test("refuses admin deletion", async () => {
     const admin = await prisma.user.create({
       data: {
