@@ -1,38 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { authClient } from "@/lib/auth-client";
-import { Button } from "@/components/ui/button";
 import {
+  AlertTriangle,
+  ArrowRight,
+  DollarSign,
   LayoutDashboard,
   Package,
-  ShoppingBag,
-  DollarSign,
-  TrendingUp,
-  ArrowRight,
   PlusCircle,
+  ShieldCheck,
+  ShoppingBag,
 } from "lucide-react";
-import { formatCurrency } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { authClient } from "@/lib/auth-client";
+import { formatCurrency, formatDate } from "@/lib/format";
 import type { SellerOrder } from "@/lib/orders";
 
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryDark: "#1E3D2A",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  accent: "#7C6BEA",
-  accentGhost: "rgba(124, 107, 234, 0.08)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
+interface SellerDashboardProduct {
+  id: string;
+  slug: string;
+  title: string;
+  price: number;
+  status: string;
+  images?: { url: string }[];
+}
 
 export default function SellerDashboard() {
   const { data: session } = authClient.useSession();
@@ -44,355 +39,408 @@ export default function SellerDashboard() {
     monthOrders: 0,
   });
   const [recentOrders, setRecentOrders] = useState<SellerOrder[]>([]);
-  const [products, setProducts] = useState<
-    { id: string; title: string; price: number; status: string; images?: { url: string }[] }[]
-  >([]);
+  const [products, setProducts] = useState<SellerDashboardProduct[]>([]);
   const [storeName, setStoreName] = useState<string | null>(null);
+  const [isVerified, setIsVerified] = useState<boolean>(false);
   const [hasStore, setHasStore] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [reloadToken, setReloadToken] = useState(0);
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      const [ordersRes, productsRes, profileRes] = await Promise.all([
+        fetch("/api/seller/orders", { cache: "no-store" }),
+        fetch("/api/seller/products", { cache: "no-store" }),
+        fetch("/api/seller/profile", { cache: "no-store" }),
+      ]);
+      setLoadError("");
+
+      const failures: string[] = [];
+      if (profileRes.ok) {
+        const profile = await profileRes.json();
+        setStoreName(profile?.storeName ?? null);
+        setIsVerified(Boolean(profile?.isVerified));
+        setHasStore(Boolean(profile?.id));
+      } else {
+        failures.push("store profile");
+      }
+
+      if (ordersRes.ok) {
+        const orders: SellerOrder[] = await ordersRes.json();
+        setRecentOrders(orders.slice(0, 5));
+
+        const isBillable = (order: SellerOrder) =>
+          order.paymentStatus === "PAID" &&
+          order.status !== "CANCELLED" &&
+          order.status !== "REFUNDED";
+        const monthAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        const billable = orders.filter(isBillable);
+        const recent = billable.filter(
+          (order) => new Date(order.createdAt).getTime() >= monthAgo,
+        );
+
+        setStats((previous) => ({
+          ...previous,
+          revenue: billable.reduce(
+            (sum, order) => sum + order.sellerSubtotal,
+            0,
+          ),
+          orders: orders.length,
+          monthRevenue: recent.reduce(
+            (sum, order) => sum + order.sellerSubtotal,
+            0,
+          ),
+          monthOrders: recent.length,
+        }));
+      } else if (ordersRes.status === 403) {
+        setRecentOrders([]);
+      } else {
+        failures.push("orders");
+      }
+
+      if (productsRes.ok) {
+        const prodData = await productsRes.json();
+        const prods = Array.isArray(prodData)
+          ? prodData
+          : prodData?.products || [];
+        setProducts(prods.slice(0, 5));
+        setStats((previous) => ({
+          ...previous,
+          products: prodData.total ?? prods.length,
+        }));
+      } else {
+        failures.push("products");
+      }
+
+      if (failures.length > 0) {
+        setLoadError(
+          `Could not load: ${failures.join(", ")}. Please try again.`,
+        );
+      }
+    } catch {
+      setLoadError("Could not load your seller dashboard. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function loadDashboard() {
-      setLoading(true);
-      setLoadError("");
-      try {
-        const [ordersRes, productsRes, profileRes] = await Promise.all([
-          fetch("/api/seller/orders", { cache: "no-store" }),
-          fetch("/api/seller/products", { cache: "no-store" }),
-          fetch("/api/seller/profile", { cache: "no-store" }),
-        ]);
-
-        const failures: string[] = [];
-        if (profileRes.ok) {
-          const profile = await profileRes.json();
-          setStoreName(profile?.storeName ?? null);
-          setHasStore(Boolean(profile?.id));
-        } else {
-          failures.push("store profile");
-        }
-
-        if (ordersRes.ok) {
-          const orders: SellerOrder[] = await ordersRes.json();
-          setRecentOrders(orders.slice(0, 5));
-
-          const isBillable = (order: SellerOrder) =>
-            order.paymentStatus === "PAID" &&
-            order.status !== "CANCELLED" &&
-            order.status !== "REFUNDED";
-          const monthAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
-          const billable = orders.filter(isBillable);
-          const recent = billable.filter(
-            (order) => new Date(order.createdAt).getTime() >= monthAgo,
-          );
-
-          setStats((previous) => ({
-            ...previous,
-            revenue: billable.reduce((sum, order) => sum + order.sellerSubtotal, 0),
-            orders: orders.length,
-            monthRevenue: recent.reduce(
-              (sum, order) => sum + order.sellerSubtotal,
-              0,
-            ),
-            monthOrders: recent.length,
-          }));
-        } else if (ordersRes.status === 403) {
-          // Unverified sellers cannot access order PII until an admin approves
-          // their store; keep the dashboard usable instead of erroring.
-          setRecentOrders([]);
-        } else {
-          failures.push("orders");
-        }
-
-        if (productsRes.ok) {
-          const prodData = await productsRes.json();
-          const prods = Array.isArray(prodData) ? prodData : prodData?.products || [];
-          setProducts(prods.slice(0, 5));
-          setStats((previous) => ({ ...previous, products: prodData.total ?? prods.length }));
-        } else {
-          failures.push("products");
-        }
-
-        if (failures.length > 0) {
-          setLoadError(`Could not load: ${failures.join(", ")}. Please try again.`);
-        }
-      } catch (err) {
-        console.error("Failed to load dashboard:", err);
-        setLoadError("Could not load your seller dashboard. Please try again.");
-      } finally {
-        setLoading(false);
-      }
-    }
     void loadDashboard();
-  }, [reloadToken]);
-
-  if (loadError && !loading) {
-    return (
-      <div className="flex-1 p-8">
-        <div role="alert" className="max-w-xl mx-auto text-center py-16 space-y-4 rounded-2xl bg-white border" style={{ borderColor: C.borderLight }}>
-          <p className="text-base font-semibold" style={{ color: "#b54a4a" }}>Couldn&apos;t load the seller dashboard</p>
-          <p className="text-sm" style={{ color: C.textSecondary }}>{loadError}</p>
-          <Button onClick={() => setReloadToken((value) => value + 1)} className="rounded-xl text-white" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-            Try again
-          </Button>
-        </div>
-      </div>
-    );
-  }
+  }, [loadDashboard]);
 
   if (loading) {
     return (
-      <div className="flex-1 p-8 flex items-center justify-center">
-        <div className="w-8 h-8 border-4 rounded-full animate-spin" style={{ borderColor: C.border, borderTopColor: C.primary }} />
-      </div>
-    );
-  }
-
-  if (hasStore === false && !loading) {
-    return (
-      <div className="flex-1 p-8">
-        <div className="max-w-2xl mx-auto text-center py-20">
-          <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-6" style={{ background: C.primaryGhost }}>
-            <LayoutDashboard size={32} style={{ color: C.primary }} />
-          </div>
-          <h2 className="text-2xl font-semibold tracking-tight mb-3" style={{ color: C.text }}>
-            Welcome to your Seller Hub
-          </h2>
-          <p className="text-sm mb-6 max-w-md mx-auto" style={{ color: C.textSecondary }}>
-            Set up your store profile to start selling skincare products on the Lucent marketplace.
-          </p>
-          <Link href="/seller/profile">
-            <Button className="rounded-xl magnetic-btn" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}>
-              Set Up Store <ArrowRight size={16} className="ml-2" />
-            </Button>
-          </Link>
+      <div className="space-y-6">
+        <Skeleton className="h-12 w-72" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28 w-full rounded-2xl" />
+          ))}
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Skeleton className="h-72 w-full rounded-2xl" />
+          <Skeleton className="h-72 w-full rounded-2xl" />
         </div>
       </div>
     );
   }
 
-  const metricCards = [
-    {
-      label: "Total Revenue",
-      value: formatCurrency(stats.revenue),
-      icon: DollarSign,
-      change: stats.monthRevenue > 0 ? formatCurrency(stats.monthRevenue) : "",
-    },
-    {
-      label: "Total Orders",
-      value: stats.orders.toString(),
-      icon: ShoppingBag,
-      change: stats.monthOrders > 0 ? stats.monthOrders.toString() : "",
-    },
-    {
-      label: "Active Products",
-      value: stats.products.toString(),
-      icon: Package,
-      change: "",
-      href: "/seller/products",
-    },
-    { label: "Store Status", value: "Active", icon: TrendingUp, change: "" },
-  ];
+  if (loadError) {
+    return (
+      <ErrorState
+        title="Couldn't load the seller dashboard"
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          setLoadError("");
+          void loadDashboard();
+        }}
+      />
+    );
+  }
+
+  if (hasStore === false) {
+    return (
+      <EmptyState
+        icon={LayoutDashboard}
+        title="Set up your apothecary storefront"
+        description="Complete your store name, botanical bio, and contact information to apply for verification and begin listing products."
+        action={
+          <Button href="/seller/profile">
+            Set Up Store
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </Button>
+        }
+      />
+    );
+  }
 
   return (
-    <div className="flex-1 p-6 sm:p-8">
-      <div className="max-w-6xl mx-auto">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8 pb-4 border-b" style={{ borderColor: C.borderLight }}>
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight" style={{ color: C.text }}>
+    <div className="space-y-8">
+      <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
               Seller Dashboard
             </h1>
-            <p className="text-sm mt-1" style={{ color: C.textSecondary }}>
-              Welcome back, <span className="font-semibold">{storeName || session?.user?.name || "Artisan"}</span>
-            </p>
+            <StatusBadge
+              domain="verification"
+              status={isVerified ? "VERIFIED" : "PENDING"}
+            />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Link href="/">
-              <Button variant="outline" size="sm" className="rounded-xl text-xs font-semibold">
-                ← Marketplace Home
-              </Button>
-            </Link>
-            <Link href="/seller/products/new">
-              <Button size="sm" className="rounded-xl text-xs font-semibold text-white" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-                <PlusCircle size={14} className="mr-1.5" /> Add Product
-              </Button>
-            </Link>
-          </div>
+          <p className="mt-1 text-sm text-text-secondary">
+            Welcome back,{" "}
+            <strong className="font-semibold text-foreground">
+              {storeName || session?.user?.name || "Apothecary"}
+            </strong>
+          </p>
         </div>
 
-        {/* Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          {metricCards.map((metric, i) => {
-            const Icon = metric.icon;
-            const cardContent = (
-              <div
-                className="rounded-2xl p-5 hover-lift animate-fade-in-up opacity-0 block transition-all h-full"
-                style={{
-                  background: "rgba(255,255,255,0.72)",
-                  backdropFilter: "blur(16px) saturate(180%)",
-                  WebkitBackdropFilter: "blur(16px) saturate(180%)",
-                  border: `1px solid ${C.borderLight}`,
-                  boxShadow: "0 1px 3px rgba(0,0,0,0.04), 0 4px 24px rgba(0,0,0,0.02)",
-                  animationDelay: `${i * 0.08}s`,
-                }}
-              >
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: C.textMuted }}>
-                    {metric.label}
-                  </span>
-                  <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: C.primaryGhost }}>
-                    <Icon size={14} style={{ color: C.primary }} />
-                  </div>
-                </div>
-                <p className="text-2xl font-semibold tracking-tight" style={{ color: C.text }}>
-                  {metric.value}
-                </p>
-                {metric.change && (
-                  <p className="text-xs mt-1" style={{ color: C.primary }}>
-                    {metric.change} this month
-                  </p>
-                )}
-                {metric.href && (
-                  <span className="text-[11px] font-medium text-emerald-700 mt-2 block">
-                    Manage catalog →
-                  </span>
-                )}
-              </div>
-            );
-
-            return metric.href ? (
-              <Link key={metric.label} href={metric.href} className="block">
-                {cardContent}
-              </Link>
-            ) : (
-              <div key={metric.label}>{cardContent}</div>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" href="/seller/orders">
+            Manage Orders
+          </Button>
+          <Button size="sm" href="/seller/products/new">
+            <PlusCircle className="size-4" aria-hidden="true" />
+            Add Product
+          </Button>
         </div>
+      </div>
 
-        <div className="grid lg:grid-cols-2 gap-6">
-          {/* Recent Orders */}
-          <div
-            className="rounded-2xl overflow-hidden"
-            style={{
-              background: "rgba(255,255,255,0.72)",
-              backdropFilter: "blur(16px) saturate(180%)",
-              WebkitBackdropFilter: "blur(16px) saturate(180%)",
-              border: `1px solid ${C.borderLight}`,
-              boxShadow: "0 1px 3px rgba(0,0,0,0.04), 0 4px 24px rgba(0,0,0,0.02)",
-            }}
-          >
-            <div className="p-5 flex items-center justify-between" style={{ borderBottom: `1px solid ${C.borderLight}` }}>
-              <h3 className="text-sm font-semibold" style={{ color: C.text }}>Recent Orders</h3>
-              <Link href="/seller/orders" className="text-xs font-semibold transition-colors duration-200 hover:opacity-70" style={{ color: C.primary }}>
-                View all
-              </Link>
+      {!isVerified && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-2xl border border-status-warning-fg/25 bg-status-warning-bg px-5 py-4 text-sm text-status-warning-fg sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-semibold">Store verification pending</p>
+              <p className="mt-0.5 text-xs leading-relaxed">
+                You can draft products and refine your storefront now. Your
+                products become publicly visible and purchasable once an admin
+                verifies your apothecary.
+              </p>
             </div>
-            <div className="p-5">
-              {recentOrders.length === 0 ? (
-                <p className="text-sm text-center py-6" style={{ color: C.textMuted }}>No orders yet</p>
-              ) : (
-                <div className="space-y-3">
-                  {recentOrders.map((order) => (
-                    <div key={order.id} className="flex items-center justify-between p-3 rounded-xl transition-colors duration-200 hover:bg-[rgba(45,90,61,0.04)]">
-                      <div>
-                        <p className="text-sm font-semibold" style={{ color: C.text }}>
-                          {order.orderNumber || order.id?.slice(0, 8)}
-                        </p>
-                        <p className="text-xs" style={{ color: C.textMuted }}>
-                          {new Date(order.createdAt).toLocaleDateString()}
-                        </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            href="/seller/profile"
+            className="shrink-0 border-status-warning-fg/30 bg-card text-status-warning-fg"
+          >
+            Review Store Profile
+          </Button>
+        </div>
+      )}
+
+      {/* Truthful Metrics */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card size="sm">
+          <CardContent className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-text-secondary">
+                Paid Revenue
+              </span>
+              <DollarSign className="size-4 text-primary" aria-hidden="true" />
+            </div>
+            <p className="text-2xl font-bold text-foreground tabular-nums">
+              {formatCurrency(stats.revenue)}
+            </p>
+            <p className="text-xs text-text-muted tabular-nums">
+              {stats.monthRevenue > 0
+                ? `${formatCurrency(stats.monthRevenue)} in last 30 days`
+                : "No paid orders in last 30 days"}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Link href="/seller/orders" className="block group">
+          <Card interactive size="sm" className="h-full">
+            <CardContent className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-text-secondary">
+                  Total Orders
+                </span>
+                <ShoppingBag className="size-4 text-primary" aria-hidden="true" />
+              </div>
+              <p className="text-2xl font-bold text-foreground tabular-nums">
+                {stats.orders}
+              </p>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary group-hover:underline">
+                View fulfillments
+                <ArrowRight className="size-3" aria-hidden="true" />
+              </span>
+            </CardContent>
+          </Card>
+        </Link>
+
+        <Link href="/seller/products" className="block group">
+          <Card interactive size="sm" className="h-full">
+            <CardContent className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-text-secondary">
+                  Catalog Products
+                </span>
+                <Package className="size-4 text-primary" aria-hidden="true" />
+              </div>
+              <p className="text-2xl font-bold text-foreground tabular-nums">
+                {stats.products}
+              </p>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary group-hover:underline">
+                Manage catalog
+                <ArrowRight className="size-3" aria-hidden="true" />
+              </span>
+            </CardContent>
+          </Card>
+        </Link>
+
+        <Link href="/seller/profile" className="block group">
+          <Card interactive size="sm" className="h-full">
+            <CardContent className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-text-secondary">
+                  Verification Status
+                </span>
+                <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
+              </div>
+              <div className="pt-0.5">
+                <StatusBadge
+                  domain="verification"
+                  status={isVerified ? "VERIFIED" : "PENDING"}
+                />
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-primary group-hover:underline">
+                Store settings
+                <ArrowRight className="size-3" aria-hidden="true" />
+              </span>
+            </CardContent>
+          </Card>
+        </Link>
+      </div>
+
+      {/* Recent Orders & Catalog */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="border-b border-border-light pb-4">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle>Recent Orders</CardTitle>
+              <Button variant="link" href="/seller/orders" className="text-xs">
+                View all
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-4">
+            {recentOrders.length === 0 ? (
+              <p className="py-8 text-center text-sm text-text-secondary">
+                {isVerified
+                  ? "No customer orders yet."
+                  : "Orders will appear here after your store is verified."}
+              </p>
+            ) : (
+              <div className="divide-y divide-border-light">
+                {recentOrders.map((order) => (
+                  <Link
+                    key={order.id}
+                    href="/seller/orders"
+                    className="flex items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-muted/50"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-semibold text-foreground tabular-nums">
+                        {order.orderNumber || order.id.slice(0, 8)}
+                      </p>
+                      <p className="mt-0.5 text-xs text-text-muted">
+                        {formatDate(order.createdAt)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-sm font-semibold text-foreground tabular-nums whitespace-nowrap">
+                        {formatCurrency(order.sellerSubtotal)}
+                      </span>
+                      <StatusBadge domain="order" status={order.status} />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="border-b border-border-light pb-4">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle>Product Catalog</CardTitle>
+              <div className="flex items-center gap-3">
+                <Button
+                  variant="link"
+                  href="/seller/products"
+                  className="text-xs"
+                >
+                  View all
+                </Button>
+                <Button
+                  variant="link"
+                  href="/seller/products/new"
+                  className="text-xs"
+                >
+                  + Add new
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-4">
+            {products.length === 0 ? (
+              <div className="py-8 text-center space-y-3">
+                <p className="text-sm text-text-secondary">
+                  No formulations listed yet.
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  href="/seller/products/new"
+                >
+                  Add your first product
+                </Button>
+              </div>
+            ) : (
+              <div className="divide-y divide-border-light">
+                {products.map((product) => (
+                  <Link
+                    key={product.id}
+                    href={`/seller/products/${product.slug || product.id}/edit`}
+                    className="flex items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-muted/50"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="size-10 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
+                        {product.images?.[0]?.url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={product.images[0].url}
+                            alt={product.title}
+                            className="size-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex size-full items-center justify-center text-text-muted">
+                            <Package className="size-4" aria-hidden="true" />
+                          </div>
+                        )}
                       </div>
-                      <div className="text-right">
-                        <p className="text-sm font-semibold" style={{ color: C.text }}>
-                          {formatCurrency(order.sellerSubtotal)}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {product.title}
                         </p>
-                        <span
-                          className="text-[10px] px-2 py-0.5 rounded-full font-semibold"
-                          style={{
-                            background: order.status === "DELIVERED" ? C.primaryGhost : C.accentGhost,
-                            color: order.status === "DELIVERED" ? C.primary : C.accent,
-                          }}
-                        >
-                          {order.status}
-                        </span>
+                        <p className="text-xs text-text-muted tabular-nums">
+                          {formatCurrency(product.price ?? 0)}
+                        </p>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Products */}
-          <div
-            className="rounded-2xl overflow-hidden"
-            style={{
-              background: "rgba(255,255,255,0.72)",
-              backdropFilter: "blur(16px) saturate(180%)",
-              WebkitBackdropFilter: "blur(16px) saturate(180%)",
-              border: `1px solid ${C.borderLight}`,
-              boxShadow: "0 1px 3px rgba(0,0,0,0.04), 0 4px 24px rgba(0,0,0,0.02)",
-            }}
-          >
-            <div className="p-5 flex items-center justify-between" style={{ borderBottom: `1px solid ${C.borderLight}` }}>
-              <div className="flex items-center gap-3">
-                <h3 className="text-sm font-semibold" style={{ color: C.text }}>Product Catalog</h3>
-                <Link href="/seller/products" className="text-xs font-semibold transition-colors duration-200 hover:opacity-70" style={{ color: C.primary }}>
-                  View all
-                </Link>
-              </div>
-              <Link href="/seller/products/new" className="text-xs font-semibold flex items-center gap-1 transition-colors duration-200 hover:opacity-70" style={{ color: C.primary }}>
-                <PlusCircle size={12} /> Add new
-              </Link>
-            </div>
-            <div className="p-5">
-              {products.length === 0 ? (
-                <div className="text-center py-6">
-                  <p className="text-sm mb-3" style={{ color: C.textMuted }}>No products yet</p>
-                  <Link href="/seller/products/new">
-                    <Button variant="outline" size="sm" className="rounded-xl" style={{ borderColor: C.border, color: C.textSecondary }}>
-                      Add your first product
-                    </Button>
+                    <StatusBadge domain="product" status={product.status} />
                   </Link>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {products.map((product) => (
-                    <Link
-                      key={product.id}
-                      href={`/seller/products/${product.id}/edit`}
-                      className="flex items-center justify-between p-3 rounded-xl transition-colors duration-200 hover:bg-[rgba(45,90,61,0.04)] block"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-lg flex-shrink-0 overflow-hidden" style={{ background: C.bgWarm }}>
-                          {product.images?.[0] && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={product.images[0].url} alt={product.title} className="w-full h-full object-cover" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold truncate hover:text-emerald-800" style={{ color: C.text }}>{product.title}</p>
-                          <p className="text-xs" style={{ color: C.textMuted }}>{formatCurrency(product.price ?? 0)}</p>
-                        </div>
-                      </div>
-                      <span
-                        className="text-[10px] px-2 py-0.5 rounded-full font-semibold flex-shrink-0"
-                        style={{
-                          background: product.status === "ACTIVE" ? C.primaryGhost : C.accentGhost,
-                          color: product.status === "ACTIVE" ? C.primary : C.accent,
-                        }}
-                      >
-                        {product.status}
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );
