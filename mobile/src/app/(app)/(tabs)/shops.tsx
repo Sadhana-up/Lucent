@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -16,6 +17,7 @@ import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { ErrorState } from '../../../components/lucent/ui';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { Category, Product, SellerProfile } from '../../../lib/types';
 
@@ -36,6 +38,7 @@ export default function ShopsScreen() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -52,8 +55,10 @@ export default function ShopsScreen() {
       if (res.data) {
         setShops(res.data);
       }
+      setLoadError(res.error || '');
     } catch (e) {
       console.error('Failed to load shops:', e);
+      setLoadError('Could not load apothecaries. Check your connection.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -195,7 +200,7 @@ export default function ShopsScreen() {
   };
 
   return (
-    <View style={[s.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       {/* Header */}
       <View style={s.header}>
         <View>
@@ -214,9 +219,11 @@ export default function ShopsScreen() {
             placeholderTextColor="#9FA4AF"
             value={search}
             onChangeText={setSearch}
+            returnKeyType="search"
+            autoCorrect={false}
           />
           {search.length > 0 && (
-            <Pressable onPress={() => setSearch('')}>
+            <Pressable onPress={() => setSearch('')} hitSlop={12} accessibilityLabel="Clear search">
               <Feather name="x" size={16} color={C.muted} />
             </Pressable>
           )}
@@ -313,6 +320,16 @@ export default function ShopsScreen() {
           <ActivityIndicator size="large" color={C.sage} />
           <Text style={s.loadingText}>Loading verified formulators...</Text>
         </View>
+      ) : loadError && displayedShops.length === 0 ? (
+        <ErrorState
+          style={{ flex: 1 }}
+          title="Could not load apothecaries"
+          message={loadError}
+          onRetry={() => {
+            setLoading(true);
+            void loadShops();
+          }}
+        />
       ) : (
         <FlatList
           data={displayedShops}
@@ -320,6 +337,8 @@ export default function ShopsScreen() {
           renderItem={renderShopCard}
           contentContainerStyle={s.listContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -344,7 +363,7 @@ export default function ShopsScreen() {
           }
         />
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

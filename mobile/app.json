@@ -10,7 +10,8 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.lucentnepal.app",
-      "icon": "./assets/icon.png"
+      "icon": "./assets/icon.png",
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.lucentnepal.app",
@@ -28,6 +29,7 @@
     "plugins": [
       "expo-router",
       "expo-dev-client",
+      "expo-apple-authentication",
       [
         "expo-splash-screen",
         {

@@ -46,6 +46,7 @@ export function OnboardingClient() {
   const [selectedType, setSelectedType] = useState<string>("");
   const [selectedConcerns, setSelectedConcerns] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const toggleConcern = (concern: string) => {
     setSelectedConcerns((prev) =>
@@ -54,31 +55,47 @@ export function OnboardingClient() {
   };
 
   const handleFinish = async (skip: boolean = false) => {
+    if (saving) return;
+    setError("");
+    if (!skip && !selectedType) {
+      setError("Please choose your skin type before continuing.");
+      setStep(1);
+      return;
+    }
     setSaving(true);
     try {
-      if (!skip) {
-        await fetch("/api/profile", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            skinType: selectedType === "unknown" ? "" : selectedType,
-            skinConcerns: selectedConcerns.join(", "),
-            onboardingCompleted: true,
-          }),
-        });
-      } else {
-        await fetch("/api/profile", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ onboardingCompleted: true }),
-        });
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          skip
+            ? { onboardingSkipped: true }
+            : {
+                skinType: selectedType === "unknown" ? "" : selectedType,
+                skinConcerns: selectedConcerns.join(", "),
+                onboardingCompleted: true,
+                onboardingSkipped: false,
+              },
+        ),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        router.push("/sign-in?callbackUrl=/onboarding");
+        return;
       }
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not save your preferences. Please try again.");
+      }
+      router.push(skip ? "/shop" : "/shop/dashboard");
+      router.refresh();
     } catch (err) {
-      console.error("Onboarding error:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not save your preferences. Check your connection and try again.",
+      );
     } finally {
       setSaving(false);
-      router.push("/shop/dashboard");
-      router.refresh();
     }
   };
 
@@ -94,8 +111,10 @@ export function OnboardingClient() {
         </div>
 
         <button
+          type="button"
+          disabled={saving}
           onClick={() => handleFinish(true)}
-          className="text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors hover:bg-black/5"
+          className="text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors hover:bg-black/5 disabled:opacity-50"
           style={{ color: C.textSecondary }}
         >
           Skip for now
@@ -104,6 +123,15 @@ export function OnboardingClient() {
 
       {/* Main Form Content */}
       <div className="max-w-2xl mx-auto w-full py-12">
+        {error && (
+          <div
+            role="alert"
+            className="mb-5 px-4 py-3 rounded-xl text-sm"
+            style={{ background: "rgba(181,74,74,0.08)", color: "#b54a4a", border: "1px solid rgba(181,74,74,0.2)" }}
+          >
+            {error}
+          </div>
+        )}
         {step === 1 && (
           <div className="space-y-6 animate-fade-in-up">
             <div className="text-center space-y-2">

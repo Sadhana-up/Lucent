@@ -1,9 +1,9 @@
 import { Tabs } from 'expo-router';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
-import { C, F, R } from '../../../components/lucent/theme';
+import { C, F } from '../../../components/lucent/theme';
 import { useCart } from '../../../lib/cart-context';
 
 export default function TabLayout() {

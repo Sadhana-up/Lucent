@@ -91,6 +91,7 @@ const Ruler = memo(function Ruler({
         snapToInterval={TICK}
         snapToAlignment="start"
         bounces={false}
+        nestedScrollEnabled
         overScrollMode="never"
         scrollEventThrottle={16}
         onScroll={handler}
@@ -278,80 +279,89 @@ export default function Welcome() {
       <StatusBar style="dark" />
       <Bubbles width={width} height={height} />
 
-      <Animated.View entering={FadeIn.delay(150).duration(700)} style={{ paddingTop: top + 12, paddingHorizontal: 24 }}>
-        <Logo />
-      </Animated.View>
-
-      <Animated.View entering={FadeInDown.delay(300).duration(800)} style={{ paddingHorizontal: 24, marginTop: 18 }}>
-        {!compact && (
-          <View style={s.eyebrowRow}>
-            <View style={s.eyebrowDot} />
-            <Text style={s.eyebrow}>SKIN, MEASURED</Text>
-          </View>
-        )}
-        <Text style={s.h1} numberOfLines={1} adjustsFontSizeToFit>Know your skin.</Text>
-        <Text style={[s.h1, s.h1i]} numberOfLines={1} adjustsFontSizeToFit>Then care for it.</Text>
-      </Animated.View>
-
-      <View style={s.mid}>
-        <Animated.View entering={FadeIn.delay(650).duration(900)} style={{ alignItems: 'center' }}>
-          <View style={{ width: dial, height: dial }}>
-            <DialStatic size={dial} x={x} />
-            <Readout ph={ph} size={dial} x={x} zone={zone} />
-          </View>
-          <Animated.View key={zone} entering={FadeIn.duration(260)} style={s.noteBox}>
-            <Text style={s.note}>{COPY[zone].note}</Text>
-          </Animated.View>
-        </Animated.View>
-      </View>
-
-      <Animated.View entering={FadeIn.delay(900).duration(900)} style={s.rulerCard}>
-        <Ruler x={x} onPh={onPh} width={width - 40} />
-        <LinearGradient
-          pointerEvents="none" colors={['rgba(255,255,255,0.9)', 'rgba(255,255,255,0)']}
-          start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[s.fade, { left: 0 }]}
-        />
-        <LinearGradient
-          pointerEvents="none" colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.9)']}
-          start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[s.fade, { right: 0 }]}
-        />
-        <View style={s.hint}>
-          <Icon name="chevron-left" size={13} color={C.muted} />
-          <Text style={s.hintText}>SLIDE TO MEASURE</Text>
-          <Icon name="chevron-right" size={13} color={C.muted} />
-        </View>
-      </Animated.View>
-
-      <Animated.View
-        entering={FadeInDown.delay(1100).duration(800)}
-        style={{ paddingHorizontal: 24, paddingTop: 14, paddingBottom: bottom + 10, gap: 4 }}
+      <Animated.ScrollView
+        style={s.scroll}
+        contentContainerStyle={[s.scrollContent, { paddingBottom: bottom + 10 }]}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
       >
-        <Button
-          label="Get started" arrow
-          onPress={(e) => nav.push('/(auth)/sign-up', { dir: 1, y: e.nativeEvent.pageY })}
-        />
-        <Pressable
-          onPress={(e) => nav.push('/(auth)/sign-in', { dir: 1, y: e.nativeEvent.pageY })}
-          hitSlop={8} style={s.signin} accessibilityRole="button"
+        <Animated.View entering={FadeIn.delay(150).duration(700)} style={{ paddingTop: top + 12, paddingHorizontal: 24 }}>
+          <Logo />
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.delay(300).duration(800)} style={{ paddingHorizontal: 24, marginTop: 18 }}>
+          {!compact && (
+            <View style={s.eyebrowRow}>
+              <View style={s.eyebrowDot} />
+              <Text style={s.eyebrow}>SKIN, MEASURED</Text>
+            </View>
+          )}
+          <Text style={s.h1} numberOfLines={1} adjustsFontSizeToFit>Know your skin.</Text>
+          <Text style={[s.h1, s.h1i]} numberOfLines={1} adjustsFontSizeToFit>Then care for it.</Text>
+        </Animated.View>
+
+        <View style={s.mid}>
+          <Animated.View entering={FadeIn.delay(650).duration(900)} style={{ alignItems: 'center' }}>
+            <View style={{ width: dial, height: dial }}>
+              <DialStatic size={dial} x={x} />
+              <Readout ph={ph} size={dial} x={x} zone={zone} />
+            </View>
+            <Animated.View key={zone} entering={FadeIn.duration(260)} style={s.noteBox}>
+              <Text style={s.note}>{COPY[zone].note}</Text>
+            </Animated.View>
+          </Animated.View>
+        </View>
+
+        <Animated.View entering={FadeIn.delay(900).duration(900)} style={s.rulerCard}>
+          <Ruler x={x} onPh={onPh} width={width - 40} />
+          <LinearGradient
+            pointerEvents="none" colors={['rgba(255,255,255,0.9)', 'rgba(255,255,255,0)']}
+            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[s.fade, { left: 0 }]}
+          />
+          <LinearGradient
+            pointerEvents="none" colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.9)']}
+            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[s.fade, { right: 0 }]}
+          />
+          <View style={s.hint}>
+            <Icon name="chevron-left" size={13} color={C.muted} />
+            <Text style={s.hintText}>SLIDE TO MEASURE</Text>
+            <Icon name="chevron-right" size={13} color={C.muted} />
+          </View>
+        </Animated.View>
+
+        <Animated.View
+          entering={FadeInDown.delay(1100).duration(800)}
+          style={{ paddingHorizontal: 24, paddingTop: 14, gap: 4 }}
         >
-          <Text style={s.signinText}>
-            Already a member?{'  '}<Text style={s.signinLink}>Sign in</Text>
-          </Text>
-        </Pressable>
-      </Animated.View>
+          <Button
+            label="Get started" arrow
+            onPress={(e) => nav.push('/(auth)/sign-up', { dir: 1, y: e.nativeEvent.pageY })}
+          />
+          <Pressable
+            onPress={(e) => nav.push('/(auth)/sign-in', { dir: 1, y: e.nativeEvent.pageY })}
+            hitSlop={8} style={s.signin} accessibilityRole="button"
+          >
+            <Text style={s.signinText}>
+              Already a member?{'  '}<Text style={s.signinLink}>Sign in</Text>
+            </Text>
+          </Pressable>
+        </Animated.View>
+      </Animated.ScrollView>
     </Animated.View>
   );
 }
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.cream },
+  scroll: { flex: 1 },
+  scrollContent: { flexGrow: 1, justifyContent: 'space-between' },
   h1: { fontFamily: F.serif, fontSize: 42, lineHeight: 45, color: C.ink, letterSpacing: -0.8 },
   h1i: { fontFamily: F.serifItalic, color: C.sage },
   eyebrowRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
   eyebrowDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.sageLt },
   eyebrow: { fontFamily: F.mono, fontSize: 10.5, letterSpacing: 2, color: C.ink2 },
 
-  mid: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  mid: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 12 },
   orb: {
     position: 'absolute', backgroundColor: 'rgba(255,255,255,0.55)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.95)',
     shadowColor: '#1A1D21', shadowOpacity: 0.07, shadowRadius: 28, shadowOffset: { width: 0, height: 12 }, elevation: 3,

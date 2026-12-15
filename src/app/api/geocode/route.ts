@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { isWithinNepal } from "@/lib/geo";
 import { reverseGeocode, searchNepal } from "@/lib/nominatim";
-import { rateLimit } from "@/lib/rate-limit";
+import { rateLimitDb } from "@/lib/rate-limit-db";
 
 export const runtime = "nodejs";
 
@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const limit = rateLimit(`geocode:${session.user.id}`, {
+    const limit = await rateLimitDb(`geocode:${session.user.id}`, {
       windowMs: 60_000,
       max: 40,
     });

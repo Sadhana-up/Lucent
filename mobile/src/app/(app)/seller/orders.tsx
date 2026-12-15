@@ -3,10 +3,10 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Linking,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -17,6 +17,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { mapLink } from '../../../lib/geo';
 import { SellerOrder } from '../../../lib/types';
@@ -203,7 +204,7 @@ export default function SellerOrdersScreen() {
   }, [orders]);
 
   return (
-    <View style={[s.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       <View style={s.header}>
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/dashboard'))}
@@ -226,7 +227,7 @@ export default function SellerOrdersScreen() {
           <ActivityIndicator size="large" color={C.sage} />
         </View>
       ) : (
-        <ScrollView
+        <KeyboardAwareScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 28 }}
           refreshControl={
@@ -325,7 +326,6 @@ export default function SellerOrdersScreen() {
                         <View style={s.infoBlock}>
                           <Text style={s.infoLabel}>CUSTOMER</Text>
                           <Text style={s.infoValue}>{order.customer?.name || 'Customer'}</Text>
-                          <Text style={s.infoSub}>{order.customer?.email}</Text>
                           <Text style={s.infoSub}>{order.contactPhone}</Text>
                         </View>
                         <View style={s.infoBlock}>
@@ -462,9 +462,9 @@ export default function SellerOrdersScreen() {
               );
             })
           )}
-        </ScrollView>
+        </KeyboardAwareScrollView>
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -483,6 +483,9 @@ function ActionBtn({
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={label}
       style={[
         s.actionBtn,
         tone === 'primary' && s.actionBtnPrimary,

@@ -2,9 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -16,6 +14,7 @@ import { Feather } from '@expo/vector-icons';
 import { authClient } from '../../lib/auth-client';
 import { api } from '../../lib/api';
 import { C, F, R } from '../../components/lucent/theme';
+import { KeyboardAwareScrollView } from '../../components/lucent/keyboard';
 
 export default function DeleteAccountScreen() {
   const insets = useSafeAreaInsets();
@@ -35,7 +34,13 @@ export default function DeleteAccountScreen() {
     });
   }, []);
 
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/dashboard');
+  };
+
   const handleDelete = async () => {
+    if (busy) return;
     setError('');
     if (confirm !== 'DELETE') {
       setError('Type DELETE to confirm.');
@@ -57,7 +62,7 @@ export default function DeleteAccountScreen() {
       // The server has already revoked the session; this clears local storage
       // where the client supports it.
       await authClient.signOut().catch(() => undefined);
-      router.replace('/(app)/(tabs)/home' as any);
+      router.replace('/(auth)/sign-in');
     } catch (e: any) {
       setError(e?.message || 'Failed to delete account.');
     } finally {
@@ -66,12 +71,9 @@ export default function DeleteAccountScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={[s.root, { paddingTop: insets.top }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       <View style={s.header}>
-        <Pressable style={s.backBtn} onPress={() => router.back()} hitSlop={10}>
+        <Pressable style={s.backBtn} onPress={goBack} hitSlop={10}>
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
@@ -80,7 +82,7 @@ export default function DeleteAccountScreen() {
         </View>
       </View>
 
-      <ScrollView
+      <KeyboardAwareScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 40 }}
       >
@@ -115,6 +117,7 @@ export default function DeleteAccountScreen() {
           onChangeText={setConfirmEmail}
           placeholder={accountEmail || 'you@example.com'}
           autoCapitalize="none"
+          autoComplete="email"
           keyboardType="email-address"
           placeholderTextColor="#9EA3AF"
         />
@@ -127,6 +130,8 @@ export default function DeleteAccountScreen() {
             onChangeText={setPassword}
             placeholder="Leave blank for Google-only accounts"
             secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            autoComplete="current-password"
             placeholderTextColor="#9EA3AF"
           />
           <Pressable
@@ -157,7 +162,7 @@ export default function DeleteAccountScreen() {
             </>
           )}
         </Pressable>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </KeyboardAvoidingView>
   );
 }

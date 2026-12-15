@@ -4,7 +4,6 @@ import {
   Alert,
   Image,
   Linking,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,6 +16,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { ErrorState } from '../../../components/lucent/ui';
+import { BottomSheetModal, KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { mapLink } from '../../../lib/geo';
 import { Order, OrderItem } from '../../../lib/types';
@@ -31,27 +32,49 @@ export default function OrderDetailScreen() {
 
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [cancelling, setCancelling] = useState(false);
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [returnReason, setReturnReason] = useState('');
   const [submittingReturn, setSubmittingReturn] = useState(false);
 
   useEffect(() => {
+    let alive = true;
     async function loadOrder() {
-      if (!id) return;
+      if (!id) {
+        setLoadError('Missing order reference.');
+        setLoading(false);
+        return;
+      }
+      setLoadError('');
       try {
         const res = await api.getOrder(id);
+        if (!alive) return;
+        if (res.error) {
+          setLoadError(res.error);
+          return;
+        }
         if (res.data) {
           setOrder(res.data);
         }
       } catch (e) {
         console.error('Error fetching order:', e);
+        if (alive) setLoadError('Could not load this order. Check your connection.');
       } finally {
-        setLoading(false);
+        if (alive) setLoading(false);
       }
     }
-    loadOrder();
-  }, [id]);
+    void loadOrder();
+    return () => {
+      alive = false;
+    };
+  }, [id, reloadKey]);
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)');
+  };
 
   const handleCancelOrder = () => {
     Alert.alert(
@@ -67,12 +90,20 @@ export default function OrderDetailScreen() {
             setCancelling(true);
             try {
               const res = await api.cancelOrder(order.id);
+              if (res.error) {
+                Alert.alert('Could not cancel order', res.error);
+                return;
+              }
               if (res.data) {
                 void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
                 setOrder(res.data);
               }
             } catch (e) {
               console.error('Failed to cancel order:', e);
+              Alert.alert(
+                'Could not cancel order',
+                e instanceof Error ? e.message : 'Please try again.'
+              );
             } finally {
               setCancelling(false);
             }
@@ -83,6 +114,7 @@ export default function OrderDetailScreen() {
   };
 
   const handleRequestReturn = async () => {
+    if (submittingReturn) return;
     if (!order || !returnReason.trim()) {
       Alert.alert('Reason Required', 'Please explain why you want to return this order.');
       return;
@@ -119,9 +151,22 @@ export default function OrderDetailScreen() {
   if (!order) {
     return (
       <View style={[s.centerBox, { paddingTop: insets.top }]}>
-        <Feather name="alert-circle" size={40} color={C.danger} />
-        <Text style={s.errorTitle}>Order Not Found</Text>
-        <Pressable style={s.backBtn} onPress={() => router.back()}>
+        {loadError ? (
+          <ErrorState
+            title="Could not load order"
+            message={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setReloadKey((k) => k + 1);
+            }}
+          />
+        ) : (
+          <>
+            <Feather name="alert-circle" size={40} color={C.danger} />
+            <Text style={s.errorTitle}>Order Not Found</Text>
+          </>
+        )}
+        <Pressable style={s.backBtn} onPress={goBack} hitSlop={8}>
           <Text style={s.backBtnText}>Go Back</Text>
         </Pressable>
       </View>
@@ -137,7 +182,7 @@ export default function OrderDetailScreen() {
       <View style={s.header}>
         <Pressable
           style={s.backIconButton}
-          onPress={() => router.back()}
+          onPress={goBack}
           hitSlop={10}
         >
           <Feather name="arrow-left" size={20} color={C.ink} />
@@ -344,44 +389,41 @@ export default function OrderDetailScreen() {
         )}
       </ScrollView>
 
-      <Modal
+      <BottomSheetModal
         visible={returnModalOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setReturnModalOpen(false)}
+        onClose={() => setReturnModalOpen(false)}
+        contentStyle={s.modalCard}
       >
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 18 }]}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>Request Return</Text>
-              <Pressable onPress={() => setReturnModalOpen(false)} hitSlop={10}>
-                <Feather name="x" size={20} color={C.ink} />
-              </Pressable>
-            </View>
-            <Text style={s.modalSub}>Tell us what went wrong with your parcel:</Text>
-            <TextInput
-              style={s.returnInput}
-              multiline
-              numberOfLines={3}
-              placeholder="e.g. Damaged bottle, wrong item received..."
-              placeholderTextColor="#9EA3AF"
-              value={returnReason}
-              onChangeText={setReturnReason}
-            />
-            <Pressable
-              style={[s.submitReturnBtn, submittingReturn && { opacity: 0.7 }]}
-              disabled={submittingReturn}
-              onPress={handleRequestReturn}
-            >
-              {submittingReturn ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={s.submitReturnText}>Submit Return Request</Text>
-              )}
-            </Pressable>
-          </View>
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Request Return</Text>
+          <Pressable onPress={() => setReturnModalOpen(false)} hitSlop={12}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
         </View>
-      </Modal>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.modalSub}>Tell us what went wrong with your parcel:</Text>
+          <TextInput
+            style={s.returnInput}
+            multiline
+            numberOfLines={3}
+            placeholder="e.g. Damaged bottle, wrong item received..."
+            placeholderTextColor="#9EA3AF"
+            value={returnReason}
+            onChangeText={setReturnReason}
+          />
+        </KeyboardAwareScrollView>
+        <Pressable
+          style={[s.submitReturnBtn, submittingReturn && { opacity: 0.7 }]}
+          disabled={submittingReturn}
+          onPress={handleRequestReturn}
+        >
+          {submittingReturn ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={s.submitReturnText}>Submit Return Request</Text>
+          )}
+        </Pressable>
+      </BottomSheetModal>
     </View>
   );
 }
@@ -657,11 +699,6 @@ const s = StyleSheet.create({
     fontFamily: F.sans,
     fontSize: 13.5,
     fontWeight: '600',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
   },
   modalCard: {
     backgroundColor: '#FFFFFF',

@@ -1,11 +1,13 @@
-import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import {
   AuthFooter, AuthShell, Button, Divider, ErrorNote, Field, GoogleMark,
 } from '../../components/lucent/ui';
 import { useBallNav } from '../../components/lucent/transition';
 import { C, F } from '../../components/lucent/theme';
 import { authClient } from '../../lib/auth-client';
+import { isAppleSignInAvailable, signInWithApple } from '../../lib/apple-auth';
 
 const STRENGTH = ['', 'WEAK', 'FAIR', 'GOOD', 'STRONG'];
 const STRENGTH_COLOR = ['', C.danger, '#D9A441', C.sageLt, C.sage];
@@ -33,6 +35,11 @@ export default function SignUp() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  useEffect(() => {
+    void isAppleSignInAvailable().then(setAppleAvailable);
+  }, []);
 
   const emailOk = /^\S+@\S+\.\S+$/.test(email.trim());
   const score = password.length === 0 ? 0 : Math.max(1,
@@ -40,6 +47,7 @@ export default function SignUp() {
     (/[A-Z]/.test(password) ? 1 : 0) + (password.length >= 12 ? 1 : 0));
 
   const submit = async () => {
+    if (loading) return;
     setError('');
     if (name.trim().length < 2 || !emailOk || password.length < 8) {
       setError('Enter your name, a valid email and a password of at least 8 characters.');
@@ -62,6 +70,7 @@ export default function SignUp() {
   };
 
   const google = async () => {
+    if (loading) return;
     setError('');
     setLoading(true);
     const { error } = await authClient.signIn.social({
@@ -74,6 +83,20 @@ export default function SignUp() {
       setError(error.message ?? 'Google sign-up failed. Please try again.');
       return;
     }
+    nav.replace('/(app)/home', { dir: 1 });
+  };
+
+  const apple = async () => {
+    if (loading) return;
+    setError('');
+    setLoading(true);
+    const result = await signInWithApple();
+    setLoading(false);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    if (result.cancelled) return;
     nav.replace('/(app)/home', { dir: 1 });
   };
 
@@ -101,6 +124,7 @@ export default function SignUp() {
         <Field
           label="Password" icon="lock" secure value={password} onChangeText={setPassword}
           placeholder="At least 8 characters" autoCapitalize="none" textContentType="newPassword"
+          returnKeyType="go" onSubmitEditing={() => void submit()}
         />
         {password.length > 0 && <StrengthMeter score={score} />}
       </View>
@@ -110,7 +134,19 @@ export default function SignUp() {
       <View style={{ gap: 18 }}>
         <Button label="Create account" arrow loading={loading} onPress={submit} />
         <Divider text="OR" />
-        <Button label="Continue with Google" variant="outline" icon={<GoogleMark />} onPress={google} />
+        <Button
+          label="Continue with Google" variant="outline" icon={<GoogleMark />}
+          onPress={google} disabled={loading}
+        />
+        {appleAvailable && Platform.OS === 'ios' && (
+          <AppleAuthentication.AppleAuthenticationButton
+            buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP}
+            buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+            cornerRadius={16}
+            style={{ width: '100%', height: 52 }}
+            onPress={() => void apple()}
+          />
+        )}
         <Text style={s.terms}>By continuing you agree to Lucent’s Terms and Privacy Policy.</Text>
       </View>
     </AuthShell>

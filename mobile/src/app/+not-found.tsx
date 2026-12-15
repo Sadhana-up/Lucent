@@ -22,7 +22,10 @@ export default function NotFoundScreen() {
         <Feather name="home" size={16} color="#fff" />
         <Text style={s.btnText}>Go to Shop</Text>
       </Pressable>
-      <Pressable style={s.linkBtn} onPress={() => router.back()}>
+      <Pressable
+        style={s.linkBtn}
+        onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+      >
         <Text style={s.linkText}>← Go Back</Text>
       </Pressable>
     </View>

@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { parseStockQuantity } from "@/lib/utils";
 import { trackActivity } from "@/lib/activity";
+import {
+  ProductValidationError,
+  validateProductWrite,
+} from "@/lib/product-validation";
 
 type Params = { params: Promise<{ slug: string }> };
 
@@ -11,25 +14,15 @@ export async function GET(request: NextRequest, { params }: Params) {
     const session = await auth.api.getSession({ headers: request.headers });
     const { slug } = await params;
 
-    // For seller editing: allow fetching any status if logged-in seller owns it
-    const userRole = (session?.user as { role?: string } | null)?.role;
-    const isSeller = userRole === "seller" || userRole === "admin";
-
-    // Build where clause
-    const whereBase = {
-      OR: [{ slug }, { id: slug }],
-      deletedAt: null,
-    };
-    const where = isSeller ? whereBase : { ...whereBase, status: "ACTIVE" };
-
     const product = await prisma.product.findFirst({
-      where,
+      where: { OR: [{ slug }, { id: slug }], deletedAt: null },
       include: {
         images: { orderBy: { sortOrder: "asc" } },
         category: true,
         seller: {
           select: {
             id: true,
+            userId: true,
             storeName: true,
             storeSlug: true,
             logo: true,
@@ -50,29 +43,36 @@ export async function GET(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
 
-    // If seller, verify they own this product
-    if (isSeller && userRole !== "admin" && session?.user) {
-      const sellerProfile = await prisma.sellerProfile.findUnique({
-        where: { userId: session.user.id },
-        select: { id: true },
-      });
-      if (sellerProfile && product.sellerId !== sellerProfile.id) {
-        // Not owner — only return if ACTIVE
-        if (product.status !== "ACTIVE") {
-          return NextResponse.json({ error: "Product not found" }, { status: 404 });
-        }
-      }
+    const userRole = (session?.user as { role?: string } | null)?.role;
+    const isAdmin = userRole === "admin";
+    const isOwner = Boolean(session?.user && product.seller.userId === session.user.id);
+    if (product.status !== "ACTIVE" && !isAdmin && !isOwner) {
+      return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
 
-    if (session?.user && !isSeller && product.status === "ACTIVE") {
-      trackActivity({ userId: session.user.id, type: "VIEW", productId: product.id });
+    if (session?.user && product.status === "ACTIVE" && !isAdmin && userRole !== "seller") {
+      void trackActivity({ userId: session.user.id, type: "VIEW", productId: product.id });
     }
+
+    const publicSeller = {
+      id: product.seller.id,
+      storeName: product.seller.storeName,
+      storeSlug: product.seller.storeSlug,
+      logo: product.seller.logo,
+      bio: product.seller.bio,
+      isVerified: product.seller.isVerified,
+    };
+    const { seller: _seller, ...rest } = product;
 
     const totalRating = product.reviews.reduce((acc, r) => acc + r.rating, 0);
-    const avgRating = product.reviews.length > 0 ? parseFloat((totalRating / product.reviews.length).toFixed(1)) : null;
+    const avgRating =
+      product.reviews.length > 0
+        ? parseFloat((totalRating / product.reviews.length).toFixed(1))
+        : null;
 
     return NextResponse.json({
-      ...product,
+      ...rest,
+      seller: publicSeller,
       price: Number(product.price),
       discountPrice: product.discountPrice !== null ? Number(product.discountPrice) : null,
       avgRating,
@@ -93,10 +93,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
 
     const { slug } = await params;
     const existing = await prisma.product.findFirst({
-      where: {
-        OR: [{ slug }, { id: slug }],
-        deletedAt: null,
-      },
+      where: { OR: [{ slug }, { id: slug }], deletedAt: null },
       include: { seller: true },
     });
 
@@ -109,64 +106,36 @@ export async function PUT(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const body = await request.json();
-    const {
-      title,
-      description,
-      price,
-      discountPrice,
-      stock,
-      categoryId,
-      skinType,
-      skinConcerns,
-      ingredients,
-      usageInstructions,
-      images,
-      status,
-    } = body;
+    const body = await request.json().catch(() => null);
+    const values = validateProductWrite(body, {
+      title: existing.title,
+      description: existing.description,
+      price: Number(existing.price),
+      discountPrice: existing.discountPrice !== null ? Number(existing.discountPrice) : null,
+      stock: existing.stock,
+      categoryId: existing.categoryId,
+      skinType: existing.skinType,
+      skinConcerns: existing.skinConcerns,
+      ingredients: existing.ingredients,
+      usageInstructions: existing.usageInstructions,
+      status: existing.status,
+    });
 
-    const parsedStock =
-      stock === undefined
-        ? existing.stock
-        : stock === null || stock === ""
-          ? 0
-          : parseStockQuantity(stock);
-
-    if (parsedStock === null) {
-      return NextResponse.json({ error: "Stock quantity must be a whole number of 0 or more" }, { status: 400 });
-    }
-
-    let parsedPrice = existing.price;
-    if (price !== undefined) {
-      parsedPrice = parseFloat(price) as unknown as typeof existing.price;
-      if (isNaN(Number(parsedPrice)) || Number(parsedPrice) <= 0) {
-        return NextResponse.json({ error: "Price must be a positive number" }, { status: 400 });
+    if (values.categoryId) {
+      const category = await prisma.category.findUnique({
+        where: { id: values.categoryId },
+        select: { id: true, isActive: true },
+      });
+      if (!category || !category.isActive) {
+        return NextResponse.json({ error: "Invalid category." }, { status: 400 });
       }
     }
 
-    let parsedDiscount = existing.discountPrice;
-    if (discountPrice !== undefined) {
-      parsedDiscount = discountPrice ? parseFloat(discountPrice) as unknown as typeof existing.discountPrice : null;
-    }
-
-    // Handle images update if provided — only delete if new images are provided
-    if (images && Array.isArray(images) && images.length > 0) {
-      await prisma.productImage.deleteMany({ where: { productId: existing.id } });
-      await prisma.productImage.createMany({
-        data: images.map((url: string, index: number) => ({
-          productId: existing.id,
-          url,
-          isPrimary: index === 0,
-          sortOrder: index,
-        })),
-      });
-    }
-
     // Determine new status — automatically sync OUT_OF_STOCK with stock quantity
-    let newStatus = status !== undefined ? status : existing.status;
-    if (parsedStock === 0) {
+    let newStatus: string = values.status;
+    if (values.stock === 0) {
       newStatus = "OUT_OF_STOCK";
-    } else if (newStatus === "OUT_OF_STOCK" && parsedStock > 0 && status === undefined) {
+    } else if (values.status === "OUT_OF_STOCK" && body?.status === undefined) {
       newStatus = existing.seller.isVerified || userRole === "admin" ? "ACTIVE" : "DRAFT";
     }
 
@@ -177,30 +146,56 @@ export async function PUT(request: NextRequest, { params }: Params) {
       );
     }
 
-    const updated = await prisma.product.update({
-      where: { id: existing.id },
-      data: {
-        title: title !== undefined ? String(title).trim() : existing.title,
-        description: description !== undefined ? String(description).trim() : existing.description,
-        price: parsedPrice,
-        discountPrice: parsedDiscount,
-        stock: parsedStock,
-        categoryId: categoryId !== undefined ? categoryId : existing.categoryId,
-        skinType: skinType !== undefined ? skinType : existing.skinType,
-        skinConcerns: skinConcerns !== undefined ? skinConcerns : existing.skinConcerns,
-        ingredients: ingredients !== undefined ? ingredients : existing.ingredients,
-        usageInstructions: usageInstructions !== undefined ? usageInstructions : existing.usageInstructions,
-        status: newStatus,
-        publishedAt: newStatus === "ACTIVE" && existing.status !== "ACTIVE" ? new Date() : existing.publishedAt,
-      },
-      include: {
-        images: { orderBy: { sortOrder: "asc" } },
-        category: true,
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.product.update({
+        where: { id: existing.id },
+        data: {
+          title: values.title,
+          description: values.description,
+          price: values.price,
+          discountPrice: values.discountPrice,
+          stock: values.stock,
+          categoryId: values.categoryId,
+          skinType: values.skinType,
+          skinConcerns: values.skinConcerns,
+          ingredients: values.ingredients,
+          usageInstructions: values.usageInstructions,
+          status: newStatus,
+          publishedAt:
+            newStatus === "ACTIVE" && existing.status !== "ACTIVE"
+              ? new Date()
+              : existing.publishedAt,
+        },
+      });
+
+      if (values.images !== undefined) {
+        await tx.productImage.deleteMany({ where: { productId: existing.id } });
+        if (values.images.length > 0) {
+          await tx.productImage.createMany({
+            data: values.images.map((url, index) => ({
+              productId: existing.id,
+              url,
+              isPrimary: index === 0,
+              sortOrder: index,
+            })),
+          });
+        }
+      }
+
+      return tx.product.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: {
+          images: { orderBy: { sortOrder: "asc" } },
+          category: true,
+        },
+      });
     });
 
     return NextResponse.json(updated);
   } catch (error) {
+    if (error instanceof ProductValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("Error updating product:", error);
     return NextResponse.json({ error: "Failed to update product" }, { status: 500 });
   }
@@ -215,10 +210,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
 
     const { slug } = await params;
     const existing = await prisma.product.findFirst({
-      where: {
-        OR: [{ slug }, { id: slug }],
-        deletedAt: null,
-      },
+      where: { OR: [{ slug }, { id: slug }], deletedAt: null },
       include: { seller: true },
     });
 

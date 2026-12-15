@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
     const latitude = Number(body?.latitude);
     const longitude = Number(body?.longitude);
 
-    if (!isWithinNepal(latitude, longitude)) {
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !isWithinNepal(latitude, longitude)) {
       return NextResponse.json(
         { error: "Please choose a delivery location inside Nepal." },
         { status: 400 },

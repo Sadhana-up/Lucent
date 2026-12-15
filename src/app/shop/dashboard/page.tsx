@@ -59,6 +59,9 @@ export default function BuyerDashboardPage() {
   const [cartCount, setCartCount] = useState(0);
   const [recommendedProducts, setRecommendedProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [ordersLoadFailed, setOrdersLoadFailed] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     if (!isPending && !session?.user) {
@@ -77,30 +80,41 @@ export default function BuyerDashboardPage() {
       }
 
       async function loadDashboardData() {
+        setLoading(true);
+        setLoadError("");
         try {
           const [profRes, ordRes, cartRes, prodRes] = await Promise.all([
-            fetch("/api/profile"),
-            fetch("/api/orders"),
-            fetch("/api/cart"),
-            fetch("/api/products"),
+            fetch("/api/profile", { cache: "no-store" }),
+            fetch("/api/orders", { cache: "no-store" }),
+            fetch("/api/cart", { cache: "no-store" }),
+            fetch("/api/products", { cache: "no-store" }),
           ]);
+
+          const failures: string[] = [];
+          setOrdersLoadFailed(!ordRes.ok);
 
           let profileForScoring: any = null;
           if (profRes.ok) {
             const profData = await profRes.json();
             profileForScoring = profData;
             setProfile(profData);
+          } else {
+            failures.push("profile");
           }
 
           if (ordRes.ok) {
             const ordData = await ordRes.json();
             setOrders(Array.isArray(ordData) ? ordData : ordData?.orders || []);
+          } else {
+            failures.push("orders");
           }
 
           if (cartRes.ok) {
             const cartData = await cartRes.json();
             const count = cartData.items?.reduce((s: number, i: any) => s + (i.quantity || 1), 0) || 0;
             setCartCount(count);
+          } else {
+            failures.push("cart");
           }
 
           if (prodRes.ok) {
@@ -118,9 +132,19 @@ export default function BuyerDashboardPage() {
                 concerns.reduce((sum, c) => sum + (pConcerns.includes(c) ? 1 : 0), 0);
             };
             setRecommendedProducts([...list].sort((a, b) => score(b) - score(a)).slice(0, 4));
+          } else {
+            failures.push("products");
+          }
+
+          if (failures.length > 0) {
+            setLoadError(
+              `Some dashboard data could not be loaded (${failures.join(", ")}). Please try again.`,
+            );
           }
         } catch (err) {
           console.error("Failed to load dashboard:", err);
+          setLoadError("Could not load your dashboard. Please check your connection and try again.");
+          setOrdersLoadFailed(true);
         } finally {
           setLoading(false);
         }
@@ -128,7 +152,7 @@ export default function BuyerDashboardPage() {
 
       loadDashboardData();
     }
-  }, [session, isPending, router]);
+  }, [session, isPending, router, reloadToken]);
 
   if (isPending || loading) {
     return (
@@ -149,6 +173,22 @@ export default function BuyerDashboardPage() {
       <StoreNavbar />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-8">
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-2xl px-4 py-3 text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{ background: "rgba(181,74,74,0.08)", color: "#b54a4a", border: "1px solid rgba(181,74,74,0.2)" }}
+          >
+            <span>{loadError}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setReloadToken((value) => value + 1)}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
         {/* Welcome Hero / Skin Profile Banner */}
         <div
           className="p-8 sm:p-10 rounded-3xl relative overflow-hidden"
@@ -267,7 +307,23 @@ export default function BuyerDashboardPage() {
             </Link>
           </div>
 
-          {orders.length === 0 ? (
+          {ordersLoadFailed ? (
+            <Card className="glass-card rounded-2xl p-8 text-center">
+              <Package size={40} className="mx-auto mb-3 text-red-400" />
+              <h3 className="font-semibold text-base">Couldn&apos;t load your orders</h3>
+              <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
+                Please retry to see your recent orders and tracking.
+              </p>
+              <Button
+                size="sm"
+                variant="premium"
+                className="rounded-xl mt-4"
+                onClick={() => setReloadToken((value) => value + 1)}
+              >
+                Try again
+              </Button>
+            </Card>
+          ) : orders.length === 0 ? (
             <Card className="glass-card rounded-2xl p-8 text-center">
               <Package size={40} className="mx-auto mb-3 text-muted-foreground" />
               <h3 className="font-semibold text-base">No orders yet</h3>

@@ -152,7 +152,12 @@ export default function AccountPage() {
       const res = await fetch("/api/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(profile),
+        body: JSON.stringify({
+          ...profile,
+          ...(profile.skinType
+            ? { onboardingCompleted: true, onboardingSkipped: false }
+            : {}),
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Failed to update profile");

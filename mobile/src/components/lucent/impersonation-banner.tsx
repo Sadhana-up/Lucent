@@ -36,7 +36,7 @@ export function ImpersonationBanner() {
   };
 
   return (
-    <View style={[s.wrap, { bottom: insets.bottom + 72 }]}>
+    <View style={[s.wrap, { bottom: insets.bottom + 108 }]}>
       <Feather name="eye" size={15} color="#92400E" />
       <View style={s.textBox}>
         <Text style={s.title} numberOfLines={1}>

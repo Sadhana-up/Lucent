@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { ErrorState } from '../../../components/lucent/ui';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { useCart } from '../../../lib/cart-context';
 import { Product, ProductImage, SellerProfile } from '../../../lib/types';
@@ -27,25 +29,47 @@ export default function ShopDetailScreen() {
 
   const [shop, setShop] = useState<SellerProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
 
   useEffect(() => {
+    let alive = true;
     async function loadShop() {
-      if (!slug) return;
+      if (!slug) {
+        setLoadError('Missing apothecary reference.');
+        setLoading(false);
+        return;
+      }
+      setLoadError('');
       try {
         const res = await api.getShop(slug);
+        if (!alive) return;
+        if (res.error) {
+          setLoadError(res.error);
+          return;
+        }
         if (res.data) {
           setShop(res.data);
         }
       } catch (e) {
         console.error('Failed to load shop:', e);
+        if (alive) setLoadError('Could not load this apothecary. Check your connection.');
       } finally {
-        setLoading(false);
+        if (alive) setLoading(false);
       }
     }
-    loadShop();
-  }, [slug]);
+    void loadShop();
+    return () => {
+      alive = false;
+    };
+  }, [slug, reloadKey]);
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)');
+  };
 
   const categories = useMemo(() => {
     const map = new Map<string, string>();
@@ -84,9 +108,22 @@ export default function ShopDetailScreen() {
   if (!shop) {
     return (
       <View style={[s.centerBox, { paddingTop: insets.top }]}>
-        <Feather name="alert-circle" size={40} color={C.danger} />
-        <Text style={s.errorTitle}>Apothecary Not Found</Text>
-        <Pressable style={s.backBtn} onPress={() => router.back()}>
+        {loadError ? (
+          <ErrorState
+            title="Could not load apothecary"
+            message={loadError}
+            onRetry={() => {
+              setLoading(true);
+              setReloadKey((k) => k + 1);
+            }}
+          />
+        ) : (
+          <>
+            <Feather name="alert-circle" size={40} color={C.danger} />
+            <Text style={s.errorTitle}>Apothecary Not Found</Text>
+          </>
+        )}
+        <Pressable style={s.backBtn} onPress={goBack} hitSlop={8}>
           <Text style={s.backBtnText}>Go Back</Text>
         </Pressable>
       </View>
@@ -159,12 +196,12 @@ export default function ShopDetailScreen() {
   };
 
   return (
-    <View style={s.root}>
+    <KeyboardAvoidingView style={s.root} behavior="padding">
       {/* Floating Top Nav */}
       <View style={[s.topBar, { top: insets.top + 8 }]}>
         <Pressable
           style={s.topBarBtn}
-          onPress={() => router.back()}
+          onPress={goBack}
           hitSlop={10}
         >
           <Feather name="arrow-left" size={20} color={C.ink} />
@@ -192,6 +229,8 @@ export default function ShopDetailScreen() {
         columnWrapperStyle={s.columnWrapper}
         contentContainerStyle={{ paddingBottom: insets.bottom + 30 }}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         ListHeaderComponent={
           <View>
             {/* Banner */}
@@ -282,9 +321,11 @@ export default function ShopDetailScreen() {
                   placeholderTextColor="#9FA4AF"
                   value={search}
                   onChangeText={setSearch}
+                  returnKeyType="search"
+                  autoCorrect={false}
                 />
                 {search.length > 0 && (
-                  <Pressable onPress={() => setSearch('')} hitSlop={8}>
+                  <Pressable onPress={() => setSearch('')} hitSlop={12} accessibilityLabel="Clear search">
                     <Feather name="x" size={15} color={C.muted} />
                   </Pressable>
                 )}
@@ -347,7 +388,7 @@ export default function ShopDetailScreen() {
           </View>
         }
       />
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -40,7 +40,9 @@ interface AccountCleanupPayload {
 
 async function deleteAiUserData(userId: string): Promise<void> {
   const base = process.env.CHAT_BACKEND_URL?.trim();
-  if (!base) return;
+  if (!base) {
+    throw new Error("CHAT_BACKEND_URL is required for AI account cleanup");
+  }
 
   const key = process.env.INTERNAL_API_KEY?.trim();
   if (!key) {

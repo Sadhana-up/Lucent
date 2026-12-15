@@ -2,12 +2,14 @@ from __future__ import annotations
 from system_instruction import INSTRUCTION
 import asyncio
 import base64
+import hmac
 import json
 import logging
 import os
 import pathlib
 import sys
 import time
+import uuid
 import warnings
 from collections import defaultdict
 from contextlib import asynccontextmanager
@@ -19,6 +21,7 @@ if sys.platform == "win32":
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel
@@ -100,7 +103,7 @@ def _verify_api_key(request: Request) -> None:
             )
         return
     provided = request.headers.get("x-api-key", "")
-    if provided != INTERNAL_API_KEY:
+    if not hmac.compare_digest(provided, INTERNAL_API_KEY):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 # ---------------------------------------------------------------------------
@@ -128,6 +131,92 @@ if DEBUG_LOGS:
 # Track which sessions have pending images (in-memory for this demo)
 _pending_images: dict[str, list[str]] = {}
 
+STREAM_IDLE_TIMEOUT_SECONDS = float(os.getenv("STREAM_IDLE_TIMEOUT_SECONDS", "60"))
+
+
+def _debug(message: str, *args: object) -> None:
+    if DEBUG_LOGS:
+        logging.getLogger("lucent.chat").info(message, *args)
+
+
+def classify_ai_error(exc: BaseException) -> tuple[str, str, bool]:
+    """Map provider/ADK failures to a stable, user-safe error contract.
+
+    Returns (code, user_message, retryable). Raw provider messages are never
+    returned to the client; they are only logged by exception type.
+    """
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return (
+            "AI_TIMEOUT",
+            "The assistant took too long to respond. Please try again.",
+            True,
+        )
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    haystack = f"{name} {text}"
+    if any(
+        marker in haystack
+        for marker in ("429", "resource_exhausted", "rate limit", "ratelimit", "quota")
+    ):
+        return (
+            "AI_RATE_LIMITED",
+            "The assistant is busy right now. Please try again shortly.",
+            True,
+        )
+    if any(
+        marker in haystack
+        for marker in ("safety", "blocked", "policy", "recitation", "prohibited")
+    ):
+        return (
+            "AI_POLICY_BLOCKED",
+            "The assistant couldn't answer that request.",
+            False,
+        )
+    if any(
+        marker in haystack
+        for marker in (
+            "401",
+            "403",
+            "api key",
+            "api_key",
+            "permission denied",
+            "unauthenticated",
+            "invalid credentials",
+        )
+    ):
+        return ("AI_UNAVAILABLE", "The assistant is temporarily unavailable.", False)
+    if any(
+        marker in haystack
+        for marker in ("timeout", "timed out", "deadline exceeded")
+    ):
+        return (
+            "AI_TIMEOUT",
+            "The assistant took too long to respond. Please try again.",
+            True,
+        )
+    if any(
+        marker in haystack
+        for marker in (
+            "connection",
+            "unavailable",
+            "503",
+            "502",
+            "504",
+            "network",
+            "temporarily",
+        )
+    ):
+        return ("AI_UNAVAILABLE", "The assistant is temporarily unavailable.", True)
+    return (
+        "AI_ERROR",
+        "The assistant could not complete that request. Please try again.",
+        False,
+    )
+
+
+def _safe_error_payload(code: str, message: str, retryable: bool) -> dict:
+    return {"error": message, "code": code, "retryable": retryable}
+
 # ---------------------------------------------------------------------------
 # Before-model callback: injects artifacts (images) into the LLM request
 # ---------------------------------------------------------------------------
@@ -142,37 +231,35 @@ async def before_model_callback(
     the artifact service and appends them as inline_data parts to the last
     user message in the request.
     """
-    print("[before_model_callback] Triggered")
+    _debug("[before_model_callback] Triggered")
 
     session_id = callback_context.session.id if callback_context.session else None
     if not session_id:
-        print("[before_model_callback] No session ID found")
+        _debug("[before_model_callback] No session ID found")
         return None
 
     # Check if there are pending images for this session
     pending = _pending_images.get(session_id, [])
     if not pending:
-        print(f"[before_model_callback] No pending images for session {session_id}")
+        _debug("[before_model_callback] No pending images for session %s", session_id)
         return None
 
-    print(f"[before_model_callback] Found {len(pending)} pending image(s): {pending}")
+    _debug("[before_model_callback] Found %d pending image(s)", len(pending))
 
     # Load each artifact and collect the Parts
     image_parts: list[types.Part] = []
     for filename in pending:
-        print(f"[before_model_callback] Loading artifact: {filename}")
         artifact = await callback_context.load_artifact(filename)
         if artifact is not None:
             image_parts.append(artifact)
-            print(f"[before_model_callback] Loaded artifact: {filename} (mime={artifact.inline_data.mime_type if artifact.inline_data else 'unknown'})")
         else:
-            print(f"[before_model_callback] Artifact not found: {filename}")
+            _debug("[before_model_callback] Artifact not found: %s", filename)
 
     # Clear the pending images after loading
     _pending_images.pop(session_id, None)
 
     if not image_parts:
-        print("[before_model_callback] No artifacts could be loaded")
+        _debug("[before_model_callback] No artifacts could be loaded")
         return None
 
     # Inject image parts into the last user message
@@ -181,17 +268,17 @@ async def before_model_callback(
         if last_content.role == "user":
             # Append image parts to the existing user message
             last_content.parts.extend(image_parts)
-            print(f"[before_model_callback] Injected {len(image_parts)} image(s) into last user message")
+            _debug("[before_model_callback] Injected %d image(s)", len(image_parts))
         else:
             # Create a new user message with images
             llm_request.contents.append(
                 types.Content(role="user", parts=image_parts)
             )
-            print(f"[before_model_callback] Appended new user message with {len(image_parts)} image(s)")
+            _debug("[before_model_callback] Appended new user message with %d image(s)", len(image_parts))
     else:
         # No contents yet, create a user message with images
         llm_request.contents = [types.Content(role="user", parts=image_parts)]
-        print(f"[before_model_callback] Created new user message with {len(image_parts)} image(s)")
+        _debug("[before_model_callback] Created new user message with %d image(s)", len(image_parts))
 
     return None  # Allow the LLM call to proceed
 
@@ -300,6 +387,39 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Chat Backend", lifespan=lifespan)
 
+logger = logging.getLogger("lucent.chat")
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(_request: Request, exc: HTTPException):
+    message = exc.detail if isinstance(exc.detail, str) else "Request failed."
+    status = exc.status_code
+    if status == 400:
+        code, retryable = "INVALID_REQUEST", False
+    elif status == 401:
+        code, retryable, message = "UNAUTHORIZED", False, "Invalid or missing API key."
+    elif status == 404:
+        code, retryable = "NOT_FOUND", False
+    elif status == 429:
+        code, retryable = "RATE_LIMITED", True
+    elif status == 503:
+        code, retryable, message = "AI_UNAVAILABLE", False, "The assistant is temporarily unavailable."
+    else:
+        code, retryable, message = "INTERNAL_ERROR", False, "Internal server error."
+    return JSONResponse(
+        status_code=status,
+        content=_safe_error_payload(code, message, retryable),
+        headers=getattr(exc, "headers", None),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, _exc: RequestValidationError):
+    return JSONResponse(
+        status_code=400,
+        content=_safe_error_payload("INVALID_REQUEST", "Invalid request.", False),
+    )
+
 # This service is called server-to-server by the Next.js proxy. CORS is
 # disabled by default; only add explicit origins if direct browser access is
 # ever intentionally exposed.
@@ -390,48 +510,60 @@ async def stream_reply(
     session_id: str,
     message: str,
     images: Optional[list[tuple[str, bytes]]] = None,
+    request_id: Optional[str] = None,
 ) -> AsyncIterator[str]:
     # First frame tells the client which session it's now attached to, so it
     # can reuse it on the next turn instead of starting a fresh conversation.
     yield sse({"type": "session", "session_id": session_id})
 
-    # Validated images are saved as private artifacts and injected by the
-    # before_model_callback. They are deleted when the session is deleted.
-    if images:
-        extensions = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
-        filenames = []
-        for idx, (mime, image_bytes) in enumerate(images):
-            filename = f"session_{session_id}_image_{idx}.{extensions.get(mime, 'bin')}"
-            artifact = types.Part.from_bytes(data=image_bytes, mime_type=mime)
-            await runner.artifact_service.save_artifact(
-                app_name=APP_NAME,
-                user_id=user_id,
-                filename=filename,
-                artifact=artifact,
-                session_id=session_id,
-            )
-            filenames.append(filename)
-
-        _pending_images[session_id] = filenames
-
-    content = types.Content(role="user", parts=[types.Part.from_text(text=message)])
-
-    # ADK streams "partial" chunks as they arrive, then re-emits one final
-    # non-partial chunk per channel (thought / answer) containing the full
-    # consolidated text. If we forwarded both we'd duplicate everything, so
-    # once a channel has streamed partials we drop its non-partial replay —
-    # same dedup the CLI version does with saw_partial_thought/answer.
-    saw_partial_thought = False
-    saw_partial_answer = False
-
     try:
-        async for event in runner.run_async(
+        # Validated images are saved as private artifacts and injected by the
+        # before_model_callback. They are deleted when the session is deleted.
+        if images:
+            extensions = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+            filenames = []
+            for idx, (mime, image_bytes) in enumerate(images):
+                filename = f"session_{session_id}_image_{idx}.{extensions.get(mime, 'bin')}"
+                artifact = types.Part.from_bytes(data=image_bytes, mime_type=mime)
+                await runner.artifact_service.save_artifact(
+                    app_name=APP_NAME,
+                    user_id=user_id,
+                    filename=filename,
+                    artifact=artifact,
+                    session_id=session_id,
+                )
+                filenames.append(filename)
+
+            _pending_images[session_id] = filenames
+
+        content = types.Content(role="user", parts=[types.Part.from_text(text=message)])
+
+        # ADK streams "partial" chunks as they arrive, then re-emits one final
+        # non-partial chunk per channel (thought / answer) containing the full
+        # consolidated text. If we forwarded both we'd duplicate everything, so
+        # once a channel has streamed partials we drop its non-partial replay —
+        # same dedup the CLI version does with saw_partial_thought/answer.
+        saw_partial_thought = False
+        saw_partial_answer = False
+
+        stream = runner.run_async(
             user_id=user_id,
             session_id=session_id,
             new_message=content,
             state_delta={"preview": _derive_preview(message)},
             run_config=RunConfig(streaming_mode=StreamingMode.SSE),
-        ):
+        ).__aiter__()
+
+        while True:
+            try:
+                event = await asyncio.wait_for(
+                    stream.__anext__(), timeout=STREAM_IDLE_TIMEOUT_SECONDS
+                )
+            except StopAsyncIteration:
+                break
+            except asyncio.TimeoutError as exc:
+                raise TimeoutError("model stream idle timeout") from exc
+
             if not event.content or not event.content.parts:
                 continue
 
@@ -455,11 +587,25 @@ async def stream_reply(
                     "type": "reasoning" if is_thought else "answer",
                     "text": part.text,
                 })
+    except asyncio.CancelledError:
+        logger.info("chat stream cancelled request_id=%s", request_id or "-")
+        raise
     except Exception as exc:  # surfaced as an inline error bubble in the UI
-        print(f"[stream_reply] Error type: {type(exc).__name__}")
-        yield sse({"type": "error", "text": "The assistant could not complete that request. Please try again."})
-    finally:
-        yield sse({"type": "done"})
+        code, message_text, retryable = classify_ai_error(exc)
+        logger.warning(
+            "chat stream error request_id=%s code=%s exception=%s",
+            request_id or "-",
+            code,
+            type(exc).__name__,
+        )
+        yield sse({
+            "type": "error",
+            "text": message_text,
+            "code": code,
+            "retryable": retryable,
+        })
+
+    yield sse({"type": "done"})
 
 
 @app.post("/chat/stream")
@@ -475,6 +621,8 @@ async def chat_stream(req: ChatRequest, request: Request):
     user_id = req.user_id or (DEFAULT_USER_ID if APP_ENV != "production" else "")
     if not user_id:
         raise HTTPException(status_code=400, detail="Authenticated user id is required.")
+
+    request_id = uuid.uuid4().hex[:12]
 
     # 2. Rate limit per authenticated user. Client IP is the Next.js proxy
     # for server-to-server calls, so it is only a fallback.
@@ -505,16 +653,24 @@ async def chat_stream(req: ChatRequest, request: Request):
                 app_name=APP_NAME, user_id=user_id, state={"title": _derive_title(req.message)}
             )
         except Exception as exc:
-            print(f"[chat_stream] Failed to create session: {type(exc).__name__}")
+            logger.warning(
+                "chat session create failed request_id=%s exception=%s",
+                request_id,
+                type(exc).__name__,
+            )
             return JSONResponse(
                 status_code=500,
-                content={"error": "Failed to create chat session."},
+                content=_safe_error_payload(
+                    "AI_SESSION_ERROR",
+                    "Failed to start a chat session. Please try again.",
+                    True,
+                ),
             )
         session_id = session.id
 
     remaining = _limiter.remaining(rate_key, RATE_LIMIT_WINDOW, RATE_LIMIT_MAX)
     return StreamingResponse(
-        stream_reply(user_id, session_id, req.message, validated_images),
+        stream_reply(user_id, session_id, req.message, validated_images, request_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",
@@ -651,6 +807,14 @@ async def delete_session_history(
     user_id: str = Query(default=DEFAULT_USER_ID),
 ):
     _verify_api_key(request)
+    existing = await session_service.get_session(
+        app_name=APP_NAME, user_id=user_id, session_id=session_id
+    )
+    if existing is None:
+        # Idempotent: deleting an already-deleted session still removes any
+        # orphaned artifacts and reports success.
+        await _delete_session_artifacts(user_id, session_id)
+        return {"ok": True}
     await _delete_session_artifacts(user_id, session_id)
     await session_service.delete_session(
         app_name=APP_NAME, user_id=user_id, session_id=session_id

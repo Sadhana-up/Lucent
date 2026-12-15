@@ -33,21 +33,25 @@ export async function GET(req: NextRequest) {
       headers: {
         ...(INTERNAL_API_KEY ? { "X-API-Key": INTERNAL_API_KEY } : {}),
       },
+      signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
-    console.error("[sessions route] Failed to reach backend:", err);
+    console.error("[sessions route] Failed to reach backend:", err instanceof Error ? err.name : "error");
     return new Response(
-      JSON.stringify({ error: `Could not reach chat backend: ${String(err)}` }),
+      JSON.stringify({ error: "The assistant is temporarily unavailable.", code: "AI_UNAVAILABLE" }),
       { status: 502, headers: { "Content-Type": "application/json" } }
     );
   }
 
   if (!backendRes.ok) {
     const detail = await backendRes.text().catch(() => "");
-    console.error("[sessions route] Backend returned error:", backendRes.status, detail);
+    console.error("[sessions route] Backend returned error:", backendRes.status, detail.slice(0, 500));
     return new Response(
-      JSON.stringify({ error: detail || `Backend returned ${backendRes.status}` }),
-      { status: backendRes.status, headers: { "Content-Type": "application/json" } }
+      JSON.stringify({
+        error: "Could not load chat history. Please try again.",
+        code: "AI_UNAVAILABLE",
+      }),
+      { status: backendRes.status === 503 ? 503 : 502, headers: { "Content-Type": "application/json" } }
     );
   }
 

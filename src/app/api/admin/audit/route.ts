@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { requireAdmin } from "@/lib/session";
+import { parsePagination } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   const { error } = await requireAdmin(request.headers);
@@ -9,9 +10,11 @@ export async function GET(request: NextRequest) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "20")));
-    const skip = (page - 1) * limit;
+    const pagination = parsePagination(searchParams, { defaultLimit: 20, maxLimit: 100 });
+    if (!pagination) {
+      return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
+    }
+    const { page, limit, skip } = pagination;
 
     const [logs, total] = await Promise.all([
       prisma.auditLog.findMany({

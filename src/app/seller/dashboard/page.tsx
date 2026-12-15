@@ -50,22 +50,27 @@ export default function SellerDashboard() {
   const [storeName, setStoreName] = useState<string | null>(null);
   const [hasStore, setHasStore] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     async function loadDashboard() {
+      setLoading(true);
+      setLoadError("");
       try {
         const [ordersRes, productsRes, profileRes] = await Promise.all([
-          fetch("/api/seller/orders"),
-          fetch("/api/seller/products"),
-          fetch("/api/seller/profile"),
+          fetch("/api/seller/orders", { cache: "no-store" }),
+          fetch("/api/seller/products", { cache: "no-store" }),
+          fetch("/api/seller/profile", { cache: "no-store" }),
         ]);
 
+        const failures: string[] = [];
         if (profileRes.ok) {
           const profile = await profileRes.json();
           setStoreName(profile?.storeName ?? null);
           setHasStore(Boolean(profile?.id));
         } else {
-          setHasStore(false);
+          failures.push("store profile");
         }
 
         if (ordersRes.ok) {
@@ -92,6 +97,12 @@ export default function SellerDashboard() {
             ),
             monthOrders: recent.length,
           }));
+        } else if (ordersRes.status === 403) {
+          // Unverified sellers cannot access order PII until an admin approves
+          // their store; keep the dashboard usable instead of erroring.
+          setRecentOrders([]);
+        } else {
+          failures.push("orders");
         }
 
         if (productsRes.ok) {
@@ -99,15 +110,44 @@ export default function SellerDashboard() {
           const prods = Array.isArray(prodData) ? prodData : prodData?.products || [];
           setProducts(prods.slice(0, 5));
           setStats((previous) => ({ ...previous, products: prodData.total ?? prods.length }));
+        } else {
+          failures.push("products");
+        }
+
+        if (failures.length > 0) {
+          setLoadError(`Could not load: ${failures.join(", ")}. Please try again.`);
         }
       } catch (err) {
         console.error("Failed to load dashboard:", err);
+        setLoadError("Could not load your seller dashboard. Please try again.");
       } finally {
         setLoading(false);
       }
     }
     void loadDashboard();
-  }, []);
+  }, [reloadToken]);
+
+  if (loadError && !loading) {
+    return (
+      <div className="flex-1 p-8">
+        <div role="alert" className="max-w-xl mx-auto text-center py-16 space-y-4 rounded-2xl bg-white border" style={{ borderColor: C.borderLight }}>
+          <p className="text-base font-semibold" style={{ color: "#b54a4a" }}>Couldn&apos;t load the seller dashboard</p>
+          <p className="text-sm" style={{ color: C.textSecondary }}>{loadError}</p>
+          <Button onClick={() => setReloadToken((value) => value + 1)} className="rounded-xl text-white" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex-1 p-8 flex items-center justify-center">
+        <div className="w-8 h-8 border-4 rounded-full animate-spin" style={{ borderColor: C.border, borderTopColor: C.primary }} />
+      </div>
+    );
+  }
 
   if (hasStore === false && !loading) {
     return (

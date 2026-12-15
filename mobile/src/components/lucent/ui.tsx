@@ -1,7 +1,7 @@
 import { Children, ComponentProps, isValidElement, ReactNode, useEffect, useState } from 'react';
 import {
-  ActivityIndicator, GestureResponderEvent, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView,
-  StyleSheet, Text, TextInput, TextInputProps, View,
+  ActivityIndicator, GestureResponderEvent, Image, KeyboardAvoidingView, Pressable,
+  StyleProp, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle,
 } from 'react-native';
 import Animated, {
   Easing, FadeIn, FadeInDown, interpolate, useAnimatedStyle, useSharedValue,
@@ -15,6 +15,7 @@ import { Feather } from '@expo/vector-icons';
 import { C, F, R } from './theme';
 import { Drift, Glow, Sphere, SunMark } from './decor';
 import { useBallNav } from './transition';
+import { KeyboardAwareScrollView } from './keyboard';
 
 export { SunMark };
 
@@ -94,26 +95,28 @@ function Shine({ width }: { width: number }) {
 }
 
 type BtnProps = {
-  label: string; onPress?: (e: GestureResponderEvent) => void; loading?: boolean;
+  label: string; onPress?: (e: GestureResponderEvent) => void; loading?: boolean; disabled?: boolean;
   variant?: 'primary' | 'outline'; icon?: ReactNode; arrow?: boolean;
 };
 
-export function Button({ label, onPress, loading, variant = 'primary', icon, arrow }: BtnProps) {
+export function Button({ label, onPress, loading, disabled, variant = 'primary', icon, arrow }: BtnProps) {
   const p = usePress();
   const primary = variant === 'primary';
   const [w, setW] = useState(0);
+  const isDisabled = Boolean(loading || disabled);
   return (
     <AP
       {...p}
-      disabled={loading}
+      disabled={isDisabled}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled, busy: Boolean(loading) }}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
       onPress={(e) => {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         onPress?.(e);
       }}
-      style={[p.style, s.btn, primary ? s.btnPrimary : s.btnOutline]}
+      style={[p.style, s.btn, primary ? s.btnPrimary : s.btnOutline, isDisabled && s.btnDisabled]}
     >
       <View style={s.btnClip}>
         {primary && (
@@ -169,7 +172,12 @@ export function Field({ label, icon, secure, valid, ...rest }: FieldProps) {
             </Animated.View>
           )}
           {secure && (
-            <Pressable hitSlop={14} onPress={() => setHide((h) => !h)} accessibilityLabel={hide ? 'Show password' : 'Hide password'}>
+            <Pressable
+              hitSlop={14}
+              onPress={() => setHide((h) => !h)}
+              accessibilityRole="button"
+              accessibilityLabel={hide ? 'Show password' : 'Hide password'}
+            >
               <Icon name={hide ? 'eye-off' : 'eye'} size={19} color={C.muted} />
             </Pressable>
           )}
@@ -195,6 +203,34 @@ export function ErrorNote({ text }: { text: string }) {
       <Icon name="alert-circle" size={17} color={C.danger} />
       <Text style={s.errorText}>{text}</Text>
     </Animated.View>
+  );
+}
+
+export function ErrorState({
+  title = 'Something went wrong',
+  message,
+  onRetry,
+  style,
+}: {
+  title?: string;
+  message: string;
+  onRetry?: () => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <View style={[s.errorState, style]}>
+      <View style={s.errorStateIcon}>
+        <Icon name="alert-circle" size={28} color={C.danger} />
+      </View>
+      <Text style={s.errorStateTitle}>{title}</Text>
+      <Text style={s.errorStateMsg}>{message}</Text>
+      {onRetry ? (
+        <Pressable style={s.errorStateBtn} onPress={onRetry} accessibilityRole="button">
+          <Icon name="refresh-cw" size={14} color="#fff" />
+          <Text style={s.errorStateBtnText}>Try Again</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -265,9 +301,9 @@ export function AuthShell({
     <View style={{ flex: 1, backgroundColor: C.cream }}>
       <Backdrop />
 
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView
-          keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+        <KeyboardAwareScrollView
+          showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingTop: top + 10, paddingBottom: bottom + 32, paddingHorizontal: 22 }}
         >
           <Animated.View entering={FadeIn.delay(260).duration(500)}>
@@ -303,7 +339,7 @@ export function AuthShell({
           </Animated.View>
 
           {footer}
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </KeyboardAvoidingView>
     </View>
   );
@@ -319,6 +355,7 @@ const s = StyleSheet.create({
     shadowColor: C.sageDk, shadowOpacity: 0.34, shadowRadius: 22, shadowOffset: { width: 0, height: 12 }, elevation: 9,
   },
   btnOutline: { backgroundColor: 'rgba(255,255,255,0.8)', borderWidth: 1, borderColor: C.line },
+  btnDisabled: { opacity: 0.6 },
   btnClip: {
     flex: 1, borderRadius: R.pill, overflow: 'hidden', flexDirection: 'row',
     alignItems: 'center', justifyContent: 'center', gap: 12,
@@ -357,6 +394,22 @@ const s = StyleSheet.create({
     borderRadius: R.pill, backgroundColor: C.sageGhost,
   },
   footerAction: { fontFamily: F.sans, fontSize: 14, color: C.sage },
+
+  errorState: { alignItems: 'center', justifyContent: 'center', paddingVertical: 56, paddingHorizontal: 28 },
+  errorStateIcon: {
+    width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(181,74,74,0.10)',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 14,
+  },
+  errorStateTitle: { fontFamily: F.serifBold, fontSize: 21, color: C.ink, textAlign: 'center' },
+  errorStateMsg: {
+    fontFamily: F.sansRegular, fontSize: 13, lineHeight: 19, color: C.ink2,
+    textAlign: 'center', marginTop: 6,
+  },
+  errorStateBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 18,
+    backgroundColor: C.sage, paddingHorizontal: 20, paddingVertical: 11, borderRadius: R.pill,
+  },
+  errorStateBtnText: { fontFamily: F.sans, fontSize: 13, color: '#fff' },
 
   back: {
     width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(255,255,255,0.85)',

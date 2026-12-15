@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { processOutboxSafely } from "@/lib/outbox";
+import { parsePagination } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
@@ -10,8 +11,11 @@ export async function GET(request: NextRequest) {
   }
 
   const { searchParams } = new URL(request.url);
-  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-  const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "20")));
+  const pagination = parsePagination(searchParams, { defaultLimit: 20, maxLimit: 50 });
+  if (!pagination) {
+    return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
+  }
+  const { page, limit, skip } = pagination;
   const unreadOnly = searchParams.get("unread") === "true";
 
   // Opportunistically deliver queued events so in-app notifications appear
@@ -37,7 +41,7 @@ export async function GET(request: NextRequest) {
         createdAt: true,
       },
       orderBy: { createdAt: "desc" },
-      skip: (page - 1) * limit,
+      skip,
       take: limit,
     }),
     prisma.notification.count({ where }),

@@ -3,9 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -19,6 +16,8 @@ import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../components/lucent/theme';
+import { ErrorState } from '../../components/lucent/ui';
+import { BottomSheetModal, KeyboardAwareScrollView } from '../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../lib/api';
 import { useCart } from '../../lib/cart-context';
 import { Product, Routine, RoutineStep, TimeOfDay } from '../../lib/types';
@@ -74,6 +73,7 @@ export default function RoutineScreen() {
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
@@ -95,8 +95,9 @@ export default function RoutineScreen() {
       setActiveId((current) =>
         current && active.some((r) => r.id === current) ? current : active[0]?.id ?? null,
       );
+      setLoadError('');
     } else if (res.error) {
-      Alert.alert('Could not load routines', res.error);
+      setLoadError(res.error);
     }
     setLoading(false);
     setRefreshing(false);
@@ -312,13 +313,24 @@ export default function RoutineScreen() {
             </Text>
           </Pressable>
         ))}
-        <Pressable style={s.routineNewTab} onPress={() => setCreateModal(true)}>
+        <Pressable style={s.routineNewTab} onPress={() => setCreateModal(true)} hitSlop={6}>
           <Feather name="plus" size={13} color={C.sage} />
           <Text style={s.routineNewTabText}>New</Text>
         </Pressable>
       </ScrollView>
 
-      {!activeRoutine ? (
+      {loadError && routines.length === 0 ? (
+        <ErrorState
+          style={{ flex: 1 }}
+          title="Could not load your routines"
+          message={loadError}
+          onRetry={() => {
+            setLoading(true);
+            setLoadError('');
+            void loadRoutines();
+          }}
+        />
+      ) : !activeRoutine ? (
         <View style={s.empty}>
           <View style={s.emptyIconBox}>
             <Feather name="sunrise" size={36} color={C.sage} />
@@ -382,7 +394,7 @@ export default function RoutineScreen() {
               <Feather name="sun" size={16} color="#E59819" />
               <Text style={s.periodTitle}>Morning Ritual</Text>
               <Text style={s.periodCount}>{morningSteps.length}</Text>
-              <Pressable style={s.addStepBtn} onPress={() => openAddStep('MORNING')}>
+              <Pressable style={s.addStepBtn} onPress={() => openAddStep('MORNING')} hitSlop={8}>
                 <Feather name="plus" size={14} color={C.sage} />
               </Pressable>
             </View>
@@ -412,7 +424,7 @@ export default function RoutineScreen() {
               <Feather name="moon" size={16} color="#7C6D9E" />
               <Text style={s.periodTitle}>Evening Ritual</Text>
               <Text style={s.periodCount}>{eveningSteps.length}</Text>
-              <Pressable style={s.addStepBtn} onPress={() => openAddStep('EVENING')}>
+              <Pressable style={s.addStepBtn} onPress={() => openAddStep('EVENING')} hitSlop={8}>
                 <Feather name="plus" size={14} color={C.sage} />
               </Pressable>
             </View>
@@ -451,174 +463,161 @@ export default function RoutineScreen() {
       )}
 
       {/* Create Routine Modal */}
-      <Modal
+      <BottomSheetModal
         visible={createModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setCreateModal(false)}
+        onClose={() => setCreateModal(false)}
+        contentStyle={s.modalCard}
       >
-        <KeyboardAvoidingView
-          style={s.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 16 }]}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>New Routine</Text>
-              <Pressable onPress={() => setCreateModal(false)} hitSlop={10}>
-                <Feather name="x" size={20} color={C.ink} />
-              </Pressable>
-            </View>
-            <Text style={s.inputLabel}>ROUTINE NAME</Text>
-            <TextInput
-              style={s.textInput}
-              placeholder="e.g. My Acne-Clear Routine"
-              placeholderTextColor="#9EA3AF"
-              value={newName}
-              onChangeText={setNewName}
-              returnKeyType="done"
-            />
-            <Pressable
-              style={[s.submitBtn, (!newName.trim() || actionLoading) && { opacity: 0.5 }]}
-              disabled={!newName.trim() || actionLoading}
-              onPress={() => handleCreateRoutine(false)}
-            >
-              {actionLoading ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={s.submitBtnText}>Create Routine</Text>
-              )}
-            </Pressable>
-            <Pressable
-              style={s.templateBtn}
-              disabled={actionLoading}
-              onPress={() => handleCreateRoutine(true)}
-            >
-              <Feather name="zap" size={14} color={C.sage} />
-              <Text style={s.templateBtnText}>Use Smart Template Instead</Text>
-            </Pressable>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>New Routine</Text>
+          <Pressable onPress={() => setCreateModal(false)} hitSlop={10}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
+        </View>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.inputLabel}>ROUTINE NAME</Text>
+          <TextInput
+            style={s.textInput}
+            placeholder="e.g. My Acne-Clear Routine"
+            placeholderTextColor="#9EA3AF"
+            value={newName}
+            onChangeText={setNewName}
+            returnKeyType="done"
+          />
+          <Pressable
+            style={[s.submitBtn, (!newName.trim() || actionLoading) && { opacity: 0.5 }]}
+            disabled={!newName.trim() || actionLoading}
+            onPress={() => handleCreateRoutine(false)}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={s.submitBtnText}>Create Routine</Text>
+            )}
+          </Pressable>
+          <Pressable
+            style={s.templateBtn}
+            disabled={actionLoading}
+            onPress={() => handleCreateRoutine(true)}
+          >
+            <Feather name="zap" size={14} color={C.sage} />
+            <Text style={s.templateBtnText}>Use Smart Template Instead</Text>
+          </Pressable>
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
 
       {/* Add Step Modal */}
-      <Modal
+      <BottomSheetModal
         visible={addStepModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setAddStepModal(false)}
+        onClose={() => {
+          setAddStepModal(false);
+          setProductSearch('');
+          setSearchResults([]);
+          setStepNotes('');
+        }}
+        contentStyle={s.modalCard}
       >
-        <KeyboardAvoidingView
-          style={s.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 16, maxHeight: '88%' }]}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>
-                Add to {addTimeOfDay === 'MORNING' ? 'Morning' : 'Evening'}
-              </Text>
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>
+            Add to {addTimeOfDay === 'MORNING' ? 'Morning' : 'Evening'}
+          </Text>
+          <Pressable
+            onPress={() => {
+              setAddStepModal(false);
+              setProductSearch('');
+              setSearchResults([]);
+              setStepNotes('');
+            }}
+            hitSlop={10}
+          >
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
+        </View>
+
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          {/* Period switch */}
+          <View style={s.periodSwitch}>
+            {(['MORNING', 'EVENING'] as TimeOfDay[]).map((t) => (
               <Pressable
-                onPress={() => {
-                  setAddStepModal(false);
-                  setProductSearch('');
-                  setSearchResults([]);
-                  setStepNotes('');
-                }}
-                hitSlop={10}
+                key={t}
+                style={[s.periodSwitchBtn, addTimeOfDay === t && s.periodSwitchBtnActive]}
+                onPress={() => setAddTimeOfDay(t)}
               >
-                <Feather name="x" size={20} color={C.ink} />
-              </Pressable>
-            </View>
-
-            {/* Period switch */}
-            <View style={s.periodSwitch}>
-              {(['MORNING', 'EVENING'] as TimeOfDay[]).map((t) => (
-                <Pressable
-                  key={t}
-                  style={[s.periodSwitchBtn, addTimeOfDay === t && s.periodSwitchBtnActive]}
-                  onPress={() => setAddTimeOfDay(t)}
+                <Feather
+                  name={TIME_ICONS[t]}
+                  size={14}
+                  color={addTimeOfDay === t ? '#fff' : C.ink2}
+                />
+                <Text
+                  style={[s.periodSwitchText, addTimeOfDay === t && s.periodSwitchTextActive]}
                 >
-                  <Feather
-                    name={TIME_ICONS[t]}
-                    size={14}
-                    color={addTimeOfDay === t ? '#fff' : C.ink2}
-                  />
-                  <Text
-                    style={[s.periodSwitchText, addTimeOfDay === t && s.periodSwitchTextActive]}
-                  >
-                    {t === 'MORNING' ? 'Morning' : 'Evening'}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <TextInput
-              style={s.searchInput}
-              placeholder="Search serums, cleansers, SPF..."
-              placeholderTextColor="#9EA3AF"
-              value={productSearch}
-              onChangeText={handleSearchProducts}
-              returnKeyType="search"
-            />
-
-            <ScrollView
-              style={{ maxHeight: 260 }}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              {searchLoading ? (
-                <ActivityIndicator color={C.sage} style={{ marginTop: 16 }} />
-              ) : searchResults.length > 0 ? (
-                searchResults.map((p) => {
-                  const img = p.images?.find((i) => i.isPrimary)?.url || p.images?.[0]?.url;
-                  return (
-                    <Pressable
-                      key={p.id}
-                      style={[s.searchResultRow, actionLoading && { opacity: 0.5 }]}
-                      disabled={actionLoading}
-                      onPress={() => handleAddStep(p)}
-                    >
-                      <View style={s.searchResultImg}>
-                        {img ? (
-                          <Image
-                            alt=""
-                            source={{ uri: resolveImageUrl(img) }}
-                            style={{ width: '100%', height: '100%' }}
-                            resizeMode="cover"
-                          />
-                        ) : (
-                          <Feather name="droplet" size={16} color={C.sage} />
-                        )}
-                      </View>
-                      <View style={{ flex: 1, marginLeft: 10 }}>
-                        <Text style={s.searchResultTitle} numberOfLines={1}>
-                          {p.title}
-                        </Text>
-                        <Text style={s.searchResultSeller} numberOfLines={1}>
-                          {p.seller?.storeName || 'Lucent'} · {formatCurrency(p.discountPrice || p.price)}
-                        </Text>
-                      </View>
-                      <Feather name="plus-circle" size={22} color={C.sage} />
-                    </Pressable>
-                  );
-                })
-              ) : productSearch.length > 1 ? (
-                <Text style={s.noResultText}>No products found for “{productSearch}”</Text>
-              ) : (
-                <Text style={s.hintText}>Search for a product to add to your routine.</Text>
-              )}
-            </ScrollView>
-
-            <Text style={[s.inputLabel, { marginTop: 12 }]}>NOTES (OPTIONAL)</Text>
-            <TextInput
-              style={s.textInput}
-              placeholder="e.g. Apply 2-3 drops before moisturiser"
-              placeholderTextColor="#9EA3AF"
-              value={stepNotes}
-              onChangeText={setStepNotes}
-            />
+                  {t === 'MORNING' ? 'Morning' : 'Evening'}
+                </Text>
+              </Pressable>
+            ))}
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+
+          <TextInput
+            style={s.searchInput}
+            placeholder="Search serums, cleansers, SPF..."
+            placeholderTextColor="#9EA3AF"
+            value={productSearch}
+            onChangeText={handleSearchProducts}
+            returnKeyType="search"
+          />
+
+          {searchLoading ? (
+            <ActivityIndicator color={C.sage} style={{ marginTop: 16 }} />
+          ) : searchResults.length > 0 ? (
+            searchResults.map((p) => {
+              const img = p.images?.find((i) => i.isPrimary)?.url || p.images?.[0]?.url;
+              return (
+                <Pressable
+                  key={p.id}
+                  style={[s.searchResultRow, actionLoading && { opacity: 0.5 }]}
+                  disabled={actionLoading}
+                  onPress={() => handleAddStep(p)}
+                >
+                  <View style={s.searchResultImg}>
+                    {img ? (
+                      <Image
+                        alt=""
+                        source={{ uri: resolveImageUrl(img) }}
+                        style={{ width: '100%', height: '100%' }}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Feather name="droplet" size={16} color={C.sage} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1, marginLeft: 10 }}>
+                    <Text style={s.searchResultTitle} numberOfLines={1}>
+                      {p.title}
+                    </Text>
+                    <Text style={s.searchResultSeller} numberOfLines={1}>
+                      {p.seller?.storeName || 'Lucent'} · {formatCurrency(p.discountPrice || p.price)}
+                    </Text>
+                  </View>
+                  <Feather name="plus-circle" size={22} color={C.sage} />
+                </Pressable>
+              );
+            })
+          ) : productSearch.length > 1 ? (
+            <Text style={s.noResultText}>No products found for “{productSearch}”</Text>
+          ) : (
+            <Text style={s.hintText}>Search for a product to add to your routine.</Text>
+          )}
+
+          <Text style={[s.inputLabel, { marginTop: 12 }]}>NOTES (OPTIONAL)</Text>
+          <TextInput
+            style={s.textInput}
+            placeholder="e.g. Apply 2-3 drops before moisturiser"
+            placeholderTextColor="#9EA3AF"
+            value={stepNotes}
+            onChangeText={setStepNotes}
+          />
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
     </View>
   );
 }
@@ -921,7 +920,6 @@ const s = StyleSheet.create({
     borderColor: C.sage,
   },
   createBtnOutlineText: { fontFamily: F.sans, fontSize: 14, color: C.sage },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   modalCard: {
     backgroundColor: '#fff',
     borderTopLeftRadius: 24,

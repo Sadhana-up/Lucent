@@ -183,7 +183,7 @@ export interface SellerOrder {
   returnRequestedAt?: string | null;
   createdAt: string;
   updatedAt?: string;
-  customer?: { name: string; email: string };
+  customer?: { name: string };
   items: SellerOrderItem[];
 }
 
@@ -254,6 +254,7 @@ export interface UserProfile {
   skinType?: string | null;
   skinConcerns?: string | null;
   onboardingCompleted?: boolean;
+  onboardingSkipped?: boolean;
   phoneVerified?: boolean;
   createdAt?: string;
 }

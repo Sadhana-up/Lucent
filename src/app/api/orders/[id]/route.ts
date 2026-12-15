@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { OrderError, cancelOrder, requestOrderAction } from "@/lib/order-service";
+import { OrderError, ORDER_INCLUDE, cancelOrder, requestOrderAction } from "@/lib/order-service";
+import { serializeSellerOrder } from "@/lib/seller-order";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -15,30 +16,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     const { id } = await params;
     const order = await prisma.order.findUnique({
       where: { id },
-      include: {
-        customer: {
-          select: { id: true, name: true, email: true, image: true },
-        },
-        items: {
-          include: {
-            product: {
-              include: {
-                images: { orderBy: { sortOrder: "asc" } },
-                seller: {
-                  select: { storeName: true, storeSlug: true, logo: true },
-                },
-              },
-            },
-          },
-        },
-        fulfillments: {
-          include: {
-            seller: { select: { id: true, storeName: true, storeSlug: true, logo: true } },
-          },
-          orderBy: { createdAt: "asc" },
-        },
-        events: { orderBy: { createdAt: "asc" } },
-      },
+      include: ORDER_INCLUDE,
     });
 
     if (!order) {
@@ -49,20 +27,23 @@ export async function GET(request: NextRequest, { params }: Params) {
     const isOwner = order.customerId === session.user.id;
     const isAdmin = userRole === "admin";
 
-    if (!isOwner && !isAdmin) {
-      const sellerProfile = await prisma.sellerProfile.findUnique({
-        where: { userId: session.user.id },
-        select: { id: true },
-      });
-      const isSeller =
-        sellerProfile &&
-        order.items.some((item) => item.product.sellerId === sellerProfile.id);
-      if (!isSeller) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-      }
+    if (isOwner || isAdmin) {
+      return NextResponse.json(order);
     }
 
-    return NextResponse.json(order);
+    const sellerProfile = await prisma.sellerProfile.findUnique({
+      where: { userId: session.user.id },
+      select: { id: true, isVerified: true },
+    });
+    const ownsItems =
+      sellerProfile &&
+      order.items.some((item) => item.product.sellerId === sellerProfile.id);
+    if (!sellerProfile || !sellerProfile.isVerified || !ownsItems) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    // Sellers only see their own items/fulfilment and never the buyer's email.
+    return NextResponse.json(serializeSellerOrder(order, sellerProfile.id));
   } catch (error) {
     console.error("Error fetching order:", error);
     return NextResponse.json({ error: "Failed to fetch order" }, { status: 500 });

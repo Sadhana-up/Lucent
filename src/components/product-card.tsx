@@ -51,24 +51,31 @@ export interface ProductCardProps {
 export function ProductCard({ product, wishlisted = false }: ProductCardProps) {
   const [isWishlisted, setIsWishlisted] = useState(wishlisted);
   const [toggling, setToggling] = useState(false);
+  const [wishlistError, setWishlistError] = useState("");
 
   const toggleWishlist = async (e: MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
     if (toggling) return;
     setToggling(true);
+    setWishlistError("");
     try {
       const res = await fetch("/api/wishlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ productId: product.id }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setIsWishlisted(data.wishlisted === true);
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) {
+        window.location.href = `/sign-in?callbackUrl=${encodeURIComponent(window.location.pathname)}`;
+        return;
       }
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not update wishlist.");
+      }
+      setIsWishlisted(data?.wishlisted === true);
     } catch (err) {
-      console.error("Failed to update wishlist:", err);
+      setWishlistError(err instanceof Error ? err.message : "Could not update wishlist.");
     } finally {
       setToggling(false);
     }
@@ -138,6 +145,14 @@ export function ProductCard({ product, wishlisted = false }: ProductCardProps) {
         >
           <Heart size={15} fill={isWishlisted ? "currentColor" : "none"} />
         </button>
+        {wishlistError && (
+          <span
+            role="alert"
+            className="absolute top-12 right-3 max-w-[160px] rounded-lg bg-white/95 px-2 py-1 text-[10px] font-medium text-rose-700 shadow-sm"
+          >
+            {wishlistError}
+          </span>
+        )}
 
         {product.skinType && (
           <span

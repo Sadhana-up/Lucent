@@ -33,6 +33,7 @@ export const authClient = createAuthClient({
         skinType: { type: 'string', required: false },
         skinConcerns: { type: 'string', required: false },
         onboardingCompleted: { type: 'boolean', required: false, defaultValue: false },
+        onboardingSkipped: { type: 'boolean', required: false, defaultValue: false },
       },
     }),
   ],

@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { parseStockQuantity } from "@/lib/utils";
+import { parsePagination } from "@/lib/utils";
 import { lazySweepExpiredReservations } from "@/lib/inventory";
 import { trackActivity } from "@/lib/activity";
 import { rankProductIds } from "@/lib/recommendations";
+import {
+  ProductValidationError,
+  validateProductWrite,
+} from "@/lib/product-validation";
 
 export async function GET(request: NextRequest) {
   try {
@@ -31,9 +35,11 @@ export async function GET(request: NextRequest) {
     const minPrice = searchParams.get("minPrice");
     const maxPrice = searchParams.get("maxPrice");
     const sort = searchParams.get("sort") || "newest";
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "24")));
-    const skip = (page - 1) * limit;
+    const pagination = parsePagination(searchParams, { defaultLimit: 24, maxLimit: 100 });
+    if (!pagination) {
+      return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
+    }
+    const { page, limit, skip } = pagination;
 
     const where: Record<string, unknown> = {
       status: "ACTIVE",
@@ -60,8 +66,20 @@ export async function GET(request: NextRequest) {
 
     if (minPrice || maxPrice) {
       const priceFilter: Record<string, number> = {};
-      if (minPrice) priceFilter.gte = parseFloat(minPrice);
-      if (maxPrice) priceFilter.lte = parseFloat(maxPrice);
+      if (minPrice) {
+        const value = Number(minPrice);
+        if (!Number.isFinite(value) || value < 0) {
+          return NextResponse.json({ error: "Invalid minimum price." }, { status: 400 });
+        }
+        priceFilter.gte = value;
+      }
+      if (maxPrice) {
+        const value = Number(maxPrice);
+        if (!Number.isFinite(value) || value < 0) {
+          return NextResponse.json({ error: "Invalid maximum price." }, { status: 400 });
+        }
+        priceFilter.lte = value;
+      }
       where.price = priceFilter;
     }
 
@@ -178,55 +196,39 @@ export async function POST(request: NextRequest) {
       }
       targetSellerId = firstVerified.id;
     }
-
-    const body = await request.json();
-    const {
-      title,
-      description,
-      price,
-      discountPrice,
-      stock,
-      categoryId,
-      skinType,
-      skinConcerns,
-      ingredients,
-      usageInstructions,
-      images,
-      status,
-    } = body;
-
-    if (!title?.trim() || !description?.trim() || price === undefined) {
-      return NextResponse.json({ error: "Title, description, and price are required" }, { status: 400 });
+    if (!targetSellerId) {
+      return NextResponse.json({ error: "Seller profile is required." }, { status: 403 });
     }
 
-    const parsedPrice = parseFloat(price);
-    if (isNaN(parsedPrice) || parsedPrice <= 0) {
-      return NextResponse.json({ error: "Price must be a positive number" }, { status: 400 });
+    const body = await request.json().catch(() => null);
+    const values = validateProductWrite(body);
+
+    if (body && typeof body === "object" && "sellerId" in body) {
+      return NextResponse.json({ error: "Seller ownership cannot be set by the client." }, { status: 400 });
     }
 
-    let parsedDiscount: number | null = null;
-    if (discountPrice !== undefined && discountPrice !== null && discountPrice !== "") {
-      parsedDiscount = parseFloat(discountPrice);
-      if (isNaN(parsedDiscount) || parsedDiscount <= 0) parsedDiscount = null;
-      if (parsedDiscount !== null && parsedDiscount >= parsedPrice) {
-        return NextResponse.json({ error: "Discount price must be less than price" }, { status: 400 });
+    if (values.categoryId) {
+      const category = await prisma.category.findUnique({
+        where: { id: values.categoryId },
+        select: { id: true, isActive: true },
+      });
+      if (!category || !category.isActive) {
+        return NextResponse.json({ error: "Invalid category." }, { status: 400 });
       }
     }
 
-    const parsedStock = stock === undefined || stock === null || stock === "" ? 0 : parseStockQuantity(stock);
-    if (parsedStock === null) {
-      return NextResponse.json({ error: "Stock quantity must be a whole number of 0 or more" }, { status: 400 });
+    let resolvedStatus: string = values.status;
+    if (values.stock === 0) {
+      resolvedStatus = "OUT_OF_STOCK";
     }
-
-    // Validate status — gate unverified sellers to DRAFT only
-    const allowedStatuses = ["ACTIVE", "DRAFT", "OUT_OF_STOCK"];
-    const resolvedStatus = allowedStatuses.includes(status) ? status : "ACTIVE";
     if (resolvedStatus === "ACTIVE" && userRole !== "admin" && !sellerProfile?.isVerified) {
       return NextResponse.json({ error: "Only verified sellers can publish active products" }, { status: 403 });
     }
 
     // Generate unique slug
-    const baseSlug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
+    const baseSlug =
+      values.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "") ||
+      "product";
     let slug = baseSlug;
     let count = 1;
     while (await prisma.product.findUnique({ where: { slug } })) {
@@ -235,22 +237,22 @@ export async function POST(request: NextRequest) {
 
     const product = await prisma.product.create({
       data: {
-        sellerId: targetSellerId!,
-        categoryId: categoryId || null,
-        title: title.trim(),
+        sellerId: targetSellerId,
+        categoryId: values.categoryId,
+        title: values.title,
         slug,
-        description: description.trim(),
-        price: parsedPrice,
-        discountPrice: parsedDiscount,
-        stock: parsedStock,
-        skinType: skinType || null,
-        skinConcerns: skinConcerns || null,
-        ingredients: ingredients || null,
-        usageInstructions: usageInstructions || null,
+        description: values.description,
+        price: values.price,
+        discountPrice: values.discountPrice,
+        stock: values.stock,
+        skinType: values.skinType,
+        skinConcerns: values.skinConcerns,
+        ingredients: values.ingredients,
+        usageInstructions: values.usageInstructions,
         status: resolvedStatus,
         publishedAt: resolvedStatus === "ACTIVE" ? new Date() : null,
         images: {
-          create: (images || []).map((url: string, index: number) => ({
+          create: (values.images ?? []).map((url, index) => ({
             url,
             isPrimary: index === 0,
             sortOrder: index,
@@ -265,6 +267,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(product, { status: 201 });
   } catch (error) {
+    if (error instanceof ProductValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("Error creating product:", error);
     return NextResponse.json({ error: "Failed to create product" }, { status: 500 });
   }

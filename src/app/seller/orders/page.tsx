@@ -202,6 +202,23 @@ export default function SellerOrdersPage() {
             Loading orders...
           </p>
         </div>
+      ) : error && orders.length === 0 ? (
+        <Card className="rounded-2xl p-16 text-center space-y-4" style={{ background: "rgba(255,255,255,0.72)", border: `1px solid ${C.borderLight}` }}>
+          <p className="font-semibold text-base" style={{ color: "#b54a4a" }}>
+            Couldn&apos;t load orders
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              void fetchOrders();
+            }}
+            className="px-4 py-2 rounded-lg text-xs font-semibold text-white"
+            style={{ background: C.primary }}
+          >
+            Try again
+          </button>
+        </Card>
       ) : orders.length === 0 ? (
         <Card
           className="rounded-2xl p-16 text-center animate-fade-in-up"
@@ -439,10 +456,7 @@ export default function SellerOrdersPage() {
                             className="font-semibold"
                             style={{ color: C.text }}
                           >
-                            {order.customer?.name}
-                          </p>
-                          <p style={{ color: C.textSecondary }}>
-                            {order.customer?.email}
+                            {order.customer?.name || "Customer"}
                           </p>
                           <p
                             className="mt-0.5"

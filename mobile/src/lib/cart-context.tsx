@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { api } from './api';
@@ -62,13 +62,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [localLoaded, setLocalLoaded] = useState(false);
+  const mutationVersionRef = useRef(0);
 
   const refreshCart = useCallback(async () => {
     if (!userId) return;
+    const version = mutationVersionRef.current;
     setLoading(true);
     try {
       const res = await api.getCart();
-      if (res.data) {
+      // Ignore a stale refresh that resolved after a newer optimistic mutation.
+      if (res.data && version === mutationVersionRef.current) {
         setItems(mapServerCart(res.data));
       }
     } catch (err) {
@@ -168,7 +171,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (userId) {
+      const version = ++mutationVersionRef.current;
       void api.addToCart(product.id, Math.min(cap, quantity)).then((res) => {
+        if (version !== mutationVersionRef.current) return;
         if (res.error) {
           setItems(previous);
           Alert.alert('Could not add to cart', res.error);
@@ -182,11 +187,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const removeFromCart = (productId: string) => {
     const target = items.find((i) => i.productId === productId);
+    const previous = items;
+    const version = userId ? ++mutationVersionRef.current : 0;
     setItems((prev) => prev.filter((i) => i.productId !== productId));
     if (userId) {
       const finish = (error?: string) => {
+        if (version !== mutationVersionRef.current) return;
         if (error) {
-          setItems((prev) => (target ? [...prev, target] : prev));
+          setItems(previous);
           Alert.alert('Could not remove item', error);
           return;
         }
@@ -210,6 +218,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     if (!target) return;
     const cap = Math.min(Math.max(1, target.stock), MAX_CART_QTY);
     const clampedQty = Math.min(cap, quantity);
+    const version = userId ? ++mutationVersionRef.current : 0;
 
     setItems((prev) =>
       prev.map((item) =>
@@ -219,6 +228,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     if (userId) {
       if (target.itemId) {
         void api.updateCartItem(target.itemId, clampedQty).then((res) => {
+          if (version !== mutationVersionRef.current) return;
           if (res.error) {
             setItems((prev) =>
               prev.map((item) =>
@@ -238,9 +248,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const clearCart = () => {
     const previous = items;
+    const version = userId ? ++mutationVersionRef.current : 0;
     setItems([]);
     if (userId) {
       void api.clearCart().then((res) => {
+        if (version !== mutationVersionRef.current) return;
         if (res.error) {
           setItems(previous);
           Alert.alert('Could not clear cart', res.error);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,39 @@ interface UserProfileModalProps {
 export function UserProfileModal({ isOpen, onClose, user }: UserProfileModalProps) {
   const router = useRouter();
   const [imgFailed, setImgFailed] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key === "Tab" && dialogRef.current) {
+        const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    dialogRef.current?.querySelector<HTMLElement>("button")?.focus();
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      previous?.focus?.();
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -55,6 +88,10 @@ export function UserProfileModal({ isOpen, onClose, user }: UserProfileModalProp
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-modal-title"
         className="w-full max-w-sm glass-card rounded-3xl overflow-hidden animate-scale-in"
         style={{ border: `1px solid ${C.border}`, boxShadow: `0 8px 32px rgba(0,0,0,0.08), 0 2px 8px rgba(0,0,0,0.04)` }}
         onClick={(e) => e.stopPropagation()}
@@ -64,11 +101,13 @@ export function UserProfileModal({ isOpen, onClose, user }: UserProfileModalProp
           className="px-6 py-4 flex items-center justify-between"
           style={{ borderBottom: `1px solid ${C.border}` }}
         >
-          <h3 className="text-base font-semibold" style={{ color: C.primary }}>
+          <h3 id="profile-modal-title" className="text-base font-semibold" style={{ color: C.primary }}>
             Your Profile
           </h3>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close profile menu"
             className="magnetic-btn w-8 h-8 rounded-full flex items-center justify-center transition-colors"
             style={{ color: C.textMuted }}
             onMouseEnter={(e) => { e.currentTarget.style.background = C.primaryGhost; e.currentTarget.style.color = C.primary; }}

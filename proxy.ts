@@ -64,9 +64,14 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const user = session.user as { role?: string; onboardingCompleted?: boolean };
+  const user = session.user as {
+    role?: string;
+    onboardingCompleted?: boolean;
+    onboardingSkipped?: boolean;
+  };
   const role = user.role || "customer";
   const onboardingCompleted = user.onboardingCompleted === true;
+  const onboardingSkipped = user.onboardingSkipped === true;
 
   // Auth pages (/sign-in, /sign-up, etc.) for authenticated users
   if (
@@ -75,7 +80,7 @@ export async function proxy(request: NextRequest) {
     pathname === "/forgot-password" ||
     pathname === "/reset-password"
   ) {
-    if (role === "customer" && !onboardingCompleted) {
+    if (role === "customer" && !onboardingCompleted && !onboardingSkipped) {
       return NextResponse.redirect(new URL("/onboarding", request.url));
     }
     if (role === "admin") {
@@ -101,8 +106,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Customers must complete onboarding before accessing other app pages
-  if (role === "customer" && !onboardingCompleted) {
+  // Customers must complete onboarding (explicitly skipped counts) before
+  // accessing other app pages.
+  if (role === "customer" && !onboardingCompleted && !onboardingSkipped) {
     return NextResponse.redirect(new URL("/onboarding", request.url));
   }
 

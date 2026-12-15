@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import { getClientIp, rateLimit } from "@/lib/rate-limit";
+import { rateLimitDb } from "@/lib/rate-limit-db";
 import { hasVerifiedPurchase } from "@/lib/purchase";
+import { upsertProductReview } from "@/lib/reviews";
 
 type RouteParams = { params: Promise<{ slug: string }> };
 
@@ -75,11 +76,19 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const limit = rateLimit(`review:${session.user.id}:${getClientIp(request)}`);
+    const limit = await rateLimitDb(`review:${session.user.id}`, {
+      windowMs: 60_000,
+      max: 10,
+    });
     if (!limit.allowed) {
       return NextResponse.json(
         { error: "Too many review attempts. Please try again shortly." },
-        { status: 429 }
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))),
+          },
+        },
       );
     }
 
@@ -125,27 +134,15 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       select: { id: true },
     });
 
-    const existing = await prisma.review.findFirst({
-      where: { productId: product.id, userId: session.user.id },
+    const { review, created } = await upsertProductReview({
+      productId: product.id,
+      userId: session.user.id,
+      rating,
+      comment: comment || null,
+      orderItemId: orderItem?.id ?? null,
     });
 
-    const review = existing
-      ? await prisma.review.update({
-          where: { id: existing.id },
-          data: { rating, comment: comment || null, isVerified: true },
-        })
-      : await prisma.review.create({
-          data: {
-            productId: product.id,
-            userId: session.user.id,
-            orderItemId: orderItem?.id ?? null,
-            rating,
-            comment: comment || null,
-            isVerified: true,
-          },
-        });
-
-    return NextResponse.json(review, { status: existing ? 200 : 201 });
+    return NextResponse.json(review, { status: created ? 201 : 200 });
   } catch (error) {
     console.error("Error submitting review:", error);
     return NextResponse.json({ error: "Failed to submit review" }, { status: 500 });

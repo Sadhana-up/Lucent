@@ -4,6 +4,7 @@ import {
   Alert,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -20,6 +21,7 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { BottomSheetModal } from '../../../components/lucent/keyboard';
 import { API_URL } from '../../../lib/auth-client';
 import { useCart } from '../../../lib/cart-context';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
@@ -89,6 +91,19 @@ export default function ChatScreen() {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => {
+      setKeyboardOpen(true);
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 120);
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   const refreshSessions = async () => {
     const { data } = await api.getChatSessions();
@@ -376,12 +391,18 @@ export default function ChatScreen() {
         <View style={s.headerActions}>
           <Pressable
             style={s.clearBtn}
+            hitSlop={6}
             accessibilityLabel="Chat history"
             onPress={openHistory}
           >
             <Feather name="menu" size={16} color={C.ink2} />
           </Pressable>
-          <Pressable style={s.clearBtn} accessibilityLabel="New chat" onPress={startNewChat}>
+          <Pressable
+            style={s.clearBtn}
+            hitSlop={6}
+            accessibilityLabel="New chat"
+            onPress={startNewChat}
+          >
             <Feather name="plus" size={16} color={C.ink2} />
           </Pressable>
         </View>
@@ -401,6 +422,8 @@ export default function ChatScreen() {
           renderItem={renderMessage}
           contentContainerStyle={s.listContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           onContentSizeChange={() => {
             if (loading) listRef.current?.scrollToEnd({ animated: false });
           }}
@@ -446,6 +469,7 @@ export default function ChatScreen() {
               <Image source={{ uri: img.uri }} style={s.attachmentImage} alt="Selected photo" />
               <Pressable
                 style={s.attachmentRemove}
+                hitSlop={8}
                 accessibilityLabel="Remove photo"
                 onPress={() => setAttachments((prev) => prev.filter((p) => p.uri !== img.uri))}
               >
@@ -457,9 +481,15 @@ export default function ChatScreen() {
       )}
 
       {/* Input Bar */}
-      <View style={[s.inputContainer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+      <View
+        style={[
+          s.inputContainer,
+          { paddingBottom: keyboardOpen ? 10 : 12 },
+        ]}
+      >
         <Pressable
           style={s.attachBtn}
+          hitSlop={4}
           accessibilityLabel="Add a photo"
           disabled={loading || attachments.length >= MAX_IMAGES}
           onPress={openImageOptions}
@@ -474,10 +504,15 @@ export default function ChatScreen() {
           onChangeText={setInputText}
           multiline
           maxLength={400}
+          onFocus={() => {
+            setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 300);
+          }}
         />
         <Pressable
           style={[s.sendBtn, (!inputText.trim() && attachments.length === 0) || loading || loadingHistory ? s.sendBtnDisabled : null]}
           disabled={(!inputText.trim() && attachments.length === 0) || loading || loadingHistory}
+          hitSlop={4}
+          accessibilityLabel="Send message"
           onPress={() => sendMessage()}
         >
           <Feather name="arrow-up" size={18} color="#FFFFFF" />
@@ -551,7 +586,7 @@ export default function ChatScreen() {
                       <Pressable
                         style={s.historyDelete}
                         accessibilityLabel="Delete chat"
-                        hitSlop={8}
+                        hitSlop={10}
                         onPress={() => confirmDeleteSession(item)}
                       >
                         <Feather name="trash-2" size={13} color={C.muted} />
@@ -576,7 +611,7 @@ export default function ChatScreen() {
           {!!previewImage && (
             <Image source={{ uri: previewImage }} style={s.viewerImage} resizeMode="contain" alt="Attached photo" />
           )}
-          <View style={s.viewerClose}>
+          <View style={[s.viewerClose, { top: insets.top + 12 }]}>
             <Feather name="x" size={18} color="#FFFFFF" />
           </View>
         </Pressable>
@@ -605,7 +640,6 @@ function ProductSheet({
   onClose: () => void;
   onViewDetails: (slug: string) => void;
 }) {
-  const insets = useSafeAreaInsets();
   const { addToCart } = useCart();
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
@@ -639,9 +673,7 @@ function ProductSheet({
   const price = product?.discountPrice ?? product?.price ?? 0;
 
   return (
-    <Modal visible={!!slug} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={s.sheetBackdrop} onPress={onClose}>
-        <Pressable style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 18) }]} onPress={() => {}}>
+    <BottomSheetModal visible={!!slug} onClose={onClose} contentStyle={s.sheet}>
           <View style={s.sheetHandle} />
 
           {loading && <ActivityIndicator color={C.sage} style={s.sheetLoading} />}
@@ -695,12 +727,15 @@ function ProductSheet({
             </>
           )}
 
-          <Pressable style={s.sheetClose} onPress={onClose} accessibilityLabel="Close product preview">
+          <Pressable
+            style={s.sheetClose}
+            onPress={onClose}
+            hitSlop={8}
+            accessibilityLabel="Close product preview"
+          >
             <Feather name="x" size={16} color={C.ink2} />
           </Pressable>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
@@ -1074,7 +1109,6 @@ const s = StyleSheet.create({
   },
   viewerClose: {
     position: 'absolute',
-    top: 48,
     right: 20,
     width: 36,
     height: 36,
@@ -1082,11 +1116,6 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  sheetBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(12,20,16,0.45)',
-    justifyContent: 'flex-end',
   },
   sheet: {
     backgroundColor: C.cream,

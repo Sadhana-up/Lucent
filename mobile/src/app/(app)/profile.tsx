@@ -1,12 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -18,6 +16,8 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../components/lucent/theme';
+import { ErrorState } from '../../components/lucent/ui';
+import { KeyboardAwareScrollView } from '../../components/lucent/keyboard';
 import { api, resolveImageUrl } from '../../lib/api';
 
 const SKIN_TYPES = ['Normal', 'Oily', 'Dry', 'Combination', 'Sensitive', 'Acne-Prone'];
@@ -37,6 +37,7 @@ export default function ProfileScreen() {
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -46,22 +47,34 @@ export default function ProfileScreen() {
   const [skinType, setSkinType] = useState('');
   const [selectedConcerns, setSelectedConcerns] = useState<string[]>([]);
 
-  useEffect(() => {
-    api.getProfile().then((res) => {
-      if (res.data) {
-        setName(res.data.name || '');
-        setEmail(res.data.email || '');
-        setImage(res.data.image || '');
-        setSkinType(res.data.skinType || '');
-        if (res.data.skinConcerns) {
-          setSelectedConcerns(
-            res.data.skinConcerns.split(',').map((s) => s.trim()).filter(Boolean)
-          );
-        }
-      }
+  const loadProfile = useCallback(async () => {
+    const res = await api.getProfile();
+    if (res.error || !res.data) {
+      setLoadError(res.error || 'Could not load your profile.');
       setLoading(false);
-    });
+      return;
+    }
+    setName(res.data.name || '');
+    setEmail(res.data.email || '');
+    setImage(res.data.image || '');
+    setSkinType(res.data.skinType || '');
+    if (res.data.skinConcerns) {
+      setSelectedConcerns(
+        res.data.skinConcerns.split(',').map((s) => s.trim()).filter(Boolean)
+      );
+    }
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
+    void loadProfile();
+  }, [loadProfile]);
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(app)/(tabs)/dashboard');
+  };
 
   const toggleConcern = (concern: string) => {
     void Haptics.selectionAsync().catch(() => {});
@@ -106,6 +119,7 @@ export default function ProfileScreen() {
   };
 
   const handleSave = async () => {
+    if (saving) return;
     if (!name.trim()) {
       Alert.alert('Name Required', 'Please enter your name.');
       return;
@@ -126,7 +140,7 @@ export default function ProfileScreen() {
         return;
       }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      router.back();
+      goBack();
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Failed to save profile.');
     } finally {
@@ -142,15 +156,38 @@ export default function ProfileScreen() {
     );
   }
 
+  if (loadError) {
+    return (
+      <View style={[s.root, { paddingTop: insets.top }]}>
+        <View style={s.header}>
+          <Pressable style={s.backBtn} onPress={goBack} hitSlop={10}>
+            <Feather name="arrow-left" size={20} color={C.ink} />
+          </Pressable>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={s.eyebrow}>ACCOUNT & SKIN PROFILE</Text>
+            <Text style={s.title}>Edit Profile</Text>
+          </View>
+        </View>
+        <ErrorState
+          style={{ flex: 1 }}
+          title="Could not load profile"
+          message={loadError}
+          onRetry={() => {
+            setLoading(true);
+            setLoadError('');
+            void loadProfile();
+          }}
+        />
+      </View>
+    );
+  }
+
   const initial = name.trim()?.[0]?.toUpperCase() || email?.[0]?.toUpperCase() || 'L';
 
   return (
-    <KeyboardAvoidingView
-      style={[s.root, { paddingTop: insets.top }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       <View style={s.header}>
-        <Pressable style={s.backBtn} onPress={() => router.back()} hitSlop={10}>
+        <Pressable style={s.backBtn} onPress={goBack} hitSlop={10}>
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
@@ -159,7 +196,7 @@ export default function ProfileScreen() {
         </View>
       </View>
 
-      <ScrollView
+      <KeyboardAwareScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 40 }}
       >
@@ -188,6 +225,8 @@ export default function ProfileScreen() {
           onChangeText={setName}
           placeholder="Your name"
           placeholderTextColor="#9EA3AF"
+          autoComplete="name"
+          returnKeyType="done"
         />
 
         <Text style={s.label}>SKIN TYPE</Text>
@@ -227,12 +266,13 @@ export default function ProfileScreen() {
 
         <Pressable
           style={s.deleteLink}
+          hitSlop={8}
           onPress={() => router.push('/(app)/delete-account' as any)}
         >
           <Feather name="trash-2" size={14} color={C.danger} />
           <Text style={s.deleteLinkText}>Delete account</Text>
         </Pressable>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </KeyboardAvoidingView>
   );
 }

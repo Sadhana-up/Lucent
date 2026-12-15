@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
 import { auth } from "@/lib/auth";
+import { parsePagination } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   const { session, error } = await requireAdmin(request.headers);
@@ -12,9 +13,11 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get("search") || "";
     const role = searchParams.get("role") || "";
     const banned = searchParams.get("banned");
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "20")));
-    const skip = (page - 1) * limit;
+    const pagination = parsePagination(searchParams, { defaultLimit: 20, maxLimit: 100 });
+    if (!pagination) {
+      return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
+    }
+    const { page, limit, skip } = pagination;
 
     const where: Record<string, unknown> = {};
     if (role) where.role = role;
@@ -78,17 +81,41 @@ export async function PATCH(request: NextRequest) {
     }
 
     // Prevent self-demotion
-    if (userId === session.user.id && (role !== undefined || banned === true)) {
+    if (userId === session.user.id && (role !== undefined || banned === true || action === "ban")) {
       return NextResponse.json({ error: "Cannot modify your own role or ban status" }, { status: 400 });
     }
 
-    if (action === "ban" || banned === true) {
+    const shouldBan = action === "ban" || banned === true;
+    const shouldUnban = action === "unban" || banned === false;
+    if (!shouldBan && !shouldUnban && role === undefined) {
+      return NextResponse.json({ error: "No valid action provided" }, { status: 400 });
+    }
+
+    if (role !== undefined) {
+      const allowedRoles = ["customer", "seller", "admin"];
+      if (typeof role !== "string" || !allowedRoles.includes(role)) {
+        return NextResponse.json({ error: "Invalid role" }, { status: 400 });
+      }
+      if (role !== "admin") {
+        const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+        if (target?.role === "admin") {
+          const adminCount = await prisma.user.count({ where: { role: "admin" } });
+          if (adminCount <= 1) {
+            return NextResponse.json({ error: "Cannot demote the last admin" }, { status: 400 });
+          }
+        }
+      }
+    }
+
+    if (shouldBan) {
       // Use Better Auth admin plugin to ban user (revokes sessions)
-      const banResult = await auth.api.banUser({
+      await auth.api.banUser({
         body: {
           userId,
           banReason: banReason || "Suspended by Administrator",
-          banExpiresIn: banExpires ? Math.floor((new Date(banExpires).getTime() - Date.now()) / 1000) : undefined,
+          banExpiresIn: banExpires
+            ? Math.floor((new Date(banExpires).getTime() - Date.now()) / 1000)
+            : undefined,
         },
       });
 
@@ -100,9 +127,7 @@ export async function PATCH(request: NextRequest) {
           metadata: { banReason, banExpires },
         },
       });
-
-      return NextResponse.json({ success: true });
-    } else if (action === "unban" || banned === false) {
+    } else if (shouldUnban) {
       await auth.api.unbanUser({ body: { userId } });
 
       await prisma.auditLog.create({
@@ -112,26 +137,9 @@ export async function PATCH(request: NextRequest) {
           target: `user:${userId}`,
         },
       });
+    }
 
-      return NextResponse.json({ success: true });
-    } else if (role !== undefined) {
-      // Role whitelist
-      const allowedRoles = ["customer", "seller", "admin"];
-      if (!allowedRoles.includes(role)) {
-        return NextResponse.json({ error: "Invalid role" }, { status: 400 });
-      }
-
-      // Last admin protection
-      if (role !== "admin") {
-        const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
-        if (target?.role === "admin") {
-          const adminCount = await prisma.user.count({ where: { role: "admin" } });
-          if (adminCount <= 1) {
-            return NextResponse.json({ error: "Cannot demote the last admin" }, { status: 400 });
-          }
-        }
-      }
-
+    if (role !== undefined) {
       await auth.api.setRole({ body: { userId, role }, headers: request.headers });
 
       await prisma.auditLog.create({
@@ -151,7 +159,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json(user);
     }
 
-    return NextResponse.json({ error: "No valid action provided" }, { status: 400 });
+    return NextResponse.json({ success: true });
   } catch (err) {
     console.error("Error updating user for admin:", err);
     return NextResponse.json({ error: "Failed to update user" }, { status: 500 });

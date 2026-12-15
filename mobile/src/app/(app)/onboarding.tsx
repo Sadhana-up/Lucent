@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -51,22 +52,32 @@ export default function OnboardingScreen() {
   };
 
   const finish = async (skip = false) => {
+    if (saving) return;
+    if (!skip && !selectedType) {
+      setStep(1);
+      Alert.alert('Choose your skin type', 'Select an option before continuing, or skip for now.');
+      return;
+    }
     setSaving(true);
     try {
-      if (skip) {
-        await api.updateProfile({ onboardingCompleted: true });
-      } else {
-        await api.updateProfile({
-          skinType: selectedType === 'unknown' ? '' : selectedType,
-          skinConcerns: selectedConcerns.join(', '),
-          onboardingCompleted: true,
-        });
+      const res = skip
+        ? await api.updateProfile({ onboardingSkipped: true })
+        : await api.updateProfile({
+            skinType: selectedType === 'unknown' ? '' : selectedType,
+            skinConcerns: selectedConcerns.join(', '),
+            onboardingCompleted: true,
+            onboardingSkipped: false,
+          });
+      if (res.error) {
+        Alert.alert('Could not save your setup', res.error);
+        return;
       }
+      router.replace(skip ? '/(app)/(tabs)' : '/(app)/(tabs)');
     } catch (err) {
       console.error('Onboarding error:', err);
+      Alert.alert('Could not save your setup', 'Please check your connection and try again.');
     } finally {
       setSaving(false);
-      router.replace('/(app)/(tabs)');
     }
   };
 
@@ -78,8 +89,8 @@ export default function OnboardingScreen() {
           <View style={s.logoMark} />
           <Text style={s.logoText}>Lucent</Text>
         </View>
-        <Pressable onPress={() => finish(true)} hitSlop={12}>
-          <Text style={s.skipText}>Skip for now</Text>
+        <Pressable onPress={() => finish(true)} hitSlop={12} disabled={saving}>
+          <Text style={[s.skipText, saving && { opacity: 0.5 }]}>Skip for now</Text>
         </Pressable>
       </View>
 
@@ -213,6 +224,11 @@ export default function OnboardingScreen() {
           <Text style={s.trustText}>Free AI analysis</Text>
         </View>
       </View>
+      {saving && (
+        <View style={s.savingOverlay} pointerEvents="auto">
+          <ActivityIndicator color={C.sage} />
+        </View>
+      )}
     </View>
   );
 }
@@ -382,4 +398,14 @@ const s = StyleSheet.create({
   },
   trustItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   trustText: { fontFamily: F.sansRegular, fontSize: 11, color: C.muted },
+  savingOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(250,251,252,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

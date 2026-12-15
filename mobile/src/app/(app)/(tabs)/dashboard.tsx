@@ -3,7 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Modal,
+  KeyboardAvoidingView,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -18,6 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { Logo } from '../../../components/lucent/ui';
+import { BottomSheetModal, KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { authClient } from '../../../lib/auth-client';
 import {
@@ -87,11 +88,15 @@ export default function DashboardScreen() {
   const [impersonating, setImpersonating] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
   const loadAllData = useCallback(async () => {
+    let firstError = '';
     try {
       const [profRes, ordersRes] = await Promise.all([api.getProfile(), api.getOrders()]);
+      if (profRes.error) firstError = firstError || profRes.error;
+      if (ordersRes.error) firstError = firstError || ordersRes.error;
       if (profRes.data) {
         setProfile(profRes.data);
         setSelectedSkinType(profRes.data.skinType || '');
@@ -104,6 +109,7 @@ export default function DashboardScreen() {
           api.getSellerProducts({ limit: 100 }),
           api.getSellerOrders(),
         ]);
+        firstError = firstError || sProfRes.error || prodRes.error || sOrdersRes.error || '';
         if (sProfRes.data) setSellerProfile(sProfRes.data);
         if (prodRes.data) setSellerProducts(prodRes.data);
         if (sOrdersRes.data) setSellerOrders(sOrdersRes.data);
@@ -118,6 +124,15 @@ export default function DashboardScreen() {
           api.getAdminOrders(),
           api.getAuditLog(),
         ]);
+        firstError =
+          firstError ||
+          statRes.error ||
+          usersRes.error ||
+          sellersRes.error ||
+          catsRes.error ||
+          aOrdersRes.error ||
+          auditRes.error ||
+          '';
         if (statRes.data) setAdminStats(statRes.data);
         if (usersRes.data) setAdminUsers(usersRes.data);
         if (sellersRes.data) setAdminSellers(sellersRes.data);
@@ -127,13 +142,16 @@ export default function DashboardScreen() {
       }
     } catch (e) {
       console.error('Error loading dashboard data:', e);
+      firstError = firstError || 'Could not load dashboard data.';
     } finally {
+      setLoadError(firstError);
       setLoading(false);
       setRefreshing(false);
     }
   }, [userRole]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
     void loadAllData();
   }, [loadAllData]);
 
@@ -319,6 +337,7 @@ export default function DashboardScreen() {
 
   // Seller Action: Create seller store
   const handleCreateStore = async () => {
+    if (actionLoading) return;
     if (!newStoreName.trim()) {
       Alert.alert('Missing Info', 'Please enter a store or laboratory name.');
       return;
@@ -426,29 +445,34 @@ export default function DashboardScreen() {
   };
 
   const handleConfirmBan = async () => {
-    if (!banTarget) return;
+    if (!banTarget || actionLoading) return;
     if (!banReasonInput.trim()) {
       Alert.alert('Reason Required', 'Please enter a reason for banning this user.');
       return;
     }
-    const res = await api.updateAdminUser({
-      userId: banTarget.userId,
-      banned: true,
-      banReason: banReasonInput.trim(),
-    });
-    if (res.error) {
-      Alert.alert('Error', res.error);
-      return;
+    setActionLoading(true);
+    try {
+      const res = await api.updateAdminUser({
+        userId: banTarget.userId,
+        banned: true,
+        banReason: banReasonInput.trim(),
+      });
+      if (res.error) {
+        Alert.alert('Error', res.error);
+        return;
+      }
+      setAdminUsers((prev) =>
+        prev.map((item) =>
+          item.id === banTarget.userId
+            ? { ...item, banned: true, banReason: banReasonInput.trim() }
+            : item
+        )
+      );
+      setBanTarget(null);
+      setBanReasonInput('');
+    } finally {
+      setActionLoading(false);
     }
-    setAdminUsers((prev) =>
-      prev.map((item) =>
-        item.id === banTarget.userId
-          ? { ...item, banned: true, banReason: banReasonInput.trim() }
-          : item
-      )
-    );
-    setBanTarget(null);
-    setBanReasonInput('');
   };
 
   // Admin Action: Update order status
@@ -484,20 +508,25 @@ export default function DashboardScreen() {
 
   // Admin Action: Create / Toggle Category
   const handleCreateCategory = async () => {
-    if (!newCatName.trim()) return;
-    const res = await api.createCategory({
-      name: newCatName.trim(),
-      description: newCatDesc.trim() || undefined,
-    });
-    if (res.error) {
-      Alert.alert('Error', res.error);
-      return;
-    }
-    if (res.data) {
-      setAdminCategories((prev) => [...prev, res.data!]);
-      setNewCatModalOpen(false);
-      setNewCatName('');
-      setNewCatDesc('');
+    if (!newCatName.trim() || actionLoading) return;
+    setActionLoading(true);
+    try {
+      const res = await api.createCategory({
+        name: newCatName.trim(),
+        description: newCatDesc.trim() || undefined,
+      });
+      if (res.error) {
+        Alert.alert('Error', res.error);
+        return;
+      }
+      if (res.data) {
+        setAdminCategories((prev) => [...prev, res.data!]);
+        setNewCatModalOpen(false);
+        setNewCatName('');
+        setNewCatDesc('');
+      }
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -526,7 +555,7 @@ export default function DashboardScreen() {
   }
 
   return (
-    <View style={[s.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
       <View style={s.topBar}>
         <Logo size={26} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -549,13 +578,26 @@ export default function DashboardScreen() {
         </View>
       </View>
 
-      <ScrollView
+      <KeyboardAwareScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={C.sage} colors={[C.sage]} />
         }
       >
+        {loadError ? (
+          <Pressable
+            style={s.loadErrorBanner}
+            onPress={() => {
+              setRefreshing(true);
+              void loadAllData();
+            }}
+          >
+            <Feather name="alert-circle" size={15} color={C.danger} />
+            <Text style={s.loadErrorText}>{loadError} Tap to retry.</Text>
+          </Pressable>
+        ) : null}
+
         {/* User Identity Card */}
         <Pressable style={s.userCard} onPress={() => router.push('/(app)/profile')}>
           <View style={s.avatar}>
@@ -800,7 +842,7 @@ export default function DashboardScreen() {
                     <Pressable
                       style={s.sellerIconBtn}
                       onPress={() => router.push('/(app)/seller/profile')}
-                      hitSlop={6}
+                      hitSlop={8}
                     >
                       <Feather name="settings" size={15} color={C.sage} />
                     </Pressable>
@@ -922,6 +964,7 @@ export default function DashboardScreen() {
                             <Pressable
                               style={s.advanceStatusBtn}
                               disabled={actionLoading}
+                              hitSlop={6}
                               onPress={() => handleMarkCashCollected(ord.id)}
                             >
                               <Text style={s.advanceStatusText}>Cash collected</Text>
@@ -933,6 +976,7 @@ export default function DashboardScreen() {
                             <Pressable
                               style={s.advanceStatusBtn}
                               disabled={actionLoading}
+                              hitSlop={6}
                               onPress={() => handleUpdateOrderStatus(ord.id, ord.status)}
                             >
                               <Text style={s.advanceStatusText}>Mark {nextLabel}</Text>
@@ -959,6 +1003,7 @@ export default function DashboardScreen() {
                   <Pressable
                     style={s.addProdBtn}
                     onPress={() => router.push('/(app)/seller/new-product')}
+                    hitSlop={6}
                   >
                     <Feather name="plus" size={14} color="#FFFFFF" />
                     <Text style={s.addProdBtnText}>Add Product</Text>
@@ -1336,7 +1381,7 @@ export default function DashboardScreen() {
               <View style={s.sectionCard}>
                 <View style={s.sectionHeaderRow}>
                   <Text style={s.sectionTitle}>Skincare Categories</Text>
-                  <Pressable style={s.addProdBtn} onPress={() => setNewCatModalOpen(true)}>
+                  <Pressable style={s.addProdBtn} onPress={() => setNewCatModalOpen(true)} hitSlop={6}>
                     <Feather name="plus" size={14} color="#FFFFFF" />
                     <Text style={s.addProdBtnText}>Add Category</Text>
                   </Pressable>
@@ -1386,146 +1431,150 @@ export default function DashboardScreen() {
             )}
           </View>
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Become Seller Store Creation Modal */}
-      <Modal
+      <BottomSheetModal
         visible={storeModalOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setStoreModalOpen(false)}
+        onClose={() => setStoreModalOpen(false)}
+        contentStyle={s.modalCard}
       >
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 20 }]}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>Register Store</Text>
-              <Pressable onPress={() => setStoreModalOpen(false)}>
-                <Feather name="x" size={20} color={C.ink} />
-              </Pressable>
-            </View>
-
-            <Text style={s.inputLabel}>STORE NAME *</Text>
-            <TextInput
-              style={s.modalInput}
-              placeholder="e.g. Annapurna Botanicals"
-              placeholderTextColor="#9EA3AF"
-              value={newStoreName}
-              onChangeText={setNewStoreName}
-            />
-
-            <Text style={s.inputLabel}>BIO</Text>
-            <TextInput
-              style={[s.modalInput, { height: 75, textAlignVertical: 'top', paddingTop: 10 }]}
-              multiline
-              numberOfLines={3}
-              placeholder="Handcrafted mountain botanical serums, pure oils..."
-              placeholderTextColor="#9EA3AF"
-              value={newStoreBio}
-              onChangeText={setNewStoreBio}
-            />
-
-            <Text style={s.inputLabel}>CONTACT PHONE (NEPAL)</Text>
-            <TextInput
-              style={s.modalInput}
-              keyboardType="phone-pad"
-              placeholder="98XXXXXXXX"
-              placeholderTextColor="#9EA3AF"
-              value={newStorePhone}
-              onChangeText={setNewStorePhone}
-            />
-
-            <Pressable
-              style={[s.confirmStoreBtn, actionLoading && { opacity: 0.7 }]}
-              disabled={actionLoading}
-              onPress={handleCreateStore}
-            >
-              {actionLoading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={s.confirmStoreBtnText}>Launch Store</Text>
-              )}
-            </Pressable>
-          </View>
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Register Store</Text>
+          <Pressable onPress={() => setStoreModalOpen(false)} hitSlop={12}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
         </View>
-      </Modal>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.inputLabel}>STORE NAME *</Text>
+          <TextInput
+            style={s.modalInput}
+            placeholder="e.g. Annapurna Botanicals"
+            placeholderTextColor="#9EA3AF"
+            value={newStoreName}
+            onChangeText={setNewStoreName}
+          />
+
+          <Text style={s.inputLabel}>BIO</Text>
+          <TextInput
+            style={[s.modalInput, { height: 75, textAlignVertical: 'top', paddingTop: 10 }]}
+            multiline
+            numberOfLines={3}
+            placeholder="Handcrafted mountain botanical serums, pure oils..."
+            placeholderTextColor="#9EA3AF"
+            value={newStoreBio}
+            onChangeText={setNewStoreBio}
+          />
+
+          <Text style={s.inputLabel}>CONTACT PHONE (NEPAL)</Text>
+          <TextInput
+            style={s.modalInput}
+            keyboardType="phone-pad"
+            placeholder="98XXXXXXXX"
+            placeholderTextColor="#9EA3AF"
+            value={newStorePhone}
+            onChangeText={setNewStorePhone}
+          />
+
+          <Pressable
+            style={[s.confirmStoreBtn, actionLoading && { opacity: 0.7 }]}
+            disabled={actionLoading}
+            onPress={handleCreateStore}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={s.confirmStoreBtnText}>Launch Store</Text>
+            )}
+          </Pressable>
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
 
       {/* Admin Add Category Modal */}
-      <Modal
+      <BottomSheetModal
         visible={newCatModalOpen}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setNewCatModalOpen(false)}
+        onClose={() => setNewCatModalOpen(false)}
+        contentStyle={s.modalCard}
       >
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 20 }]}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>New Skincare Category</Text>
-              <Pressable onPress={() => setNewCatModalOpen(false)}>
-                <Feather name="x" size={20} color={C.ink} />
-              </Pressable>
-            </View>
-
-            <Text style={s.inputLabel}>CATEGORY NAME *</Text>
-            <TextInput
-              style={s.modalInput}
-              placeholder="e.g. Lip Treatments & Balms"
-              placeholderTextColor="#9EA3AF"
-              value={newCatName}
-              onChangeText={setNewCatName}
-            />
-
-            <Text style={s.inputLabel}>DESCRIPTION</Text>
-            <TextInput
-              style={[s.modalInput, { height: 70, textAlignVertical: 'top', paddingTop: 10 }]}
-              multiline
-              numberOfLines={3}
-              placeholder="Targeted hydration and barrier repair for lips..."
-              placeholderTextColor="#9EA3AF"
-              value={newCatDesc}
-              onChangeText={setNewCatDesc}
-            />
-
-            <Pressable style={s.confirmStoreBtn} onPress={handleCreateCategory}>
-              <Text style={s.confirmStoreBtnText}>Create Category</Text>
-            </Pressable>
-          </View>
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>New Skincare Category</Text>
+          <Pressable onPress={() => setNewCatModalOpen(false)} hitSlop={12}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
         </View>
-      </Modal>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.inputLabel}>CATEGORY NAME *</Text>
+          <TextInput
+            style={s.modalInput}
+            placeholder="e.g. Lip Treatments & Balms"
+            placeholderTextColor="#9EA3AF"
+            value={newCatName}
+            onChangeText={setNewCatName}
+          />
+
+          <Text style={s.inputLabel}>DESCRIPTION</Text>
+          <TextInput
+            style={[s.modalInput, { height: 70, textAlignVertical: 'top', paddingTop: 10 }]}
+            multiline
+            numberOfLines={3}
+            placeholder="Targeted hydration and barrier repair for lips..."
+            placeholderTextColor="#9EA3AF"
+            value={newCatDesc}
+            onChangeText={setNewCatDesc}
+          />
+
+          <Pressable
+            style={[s.confirmStoreBtn, actionLoading && { opacity: 0.7 }]}
+            disabled={actionLoading}
+            onPress={handleCreateCategory}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={s.confirmStoreBtnText}>Create Category</Text>
+            )}
+          </Pressable>
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
 
       {/* Admin Ban Reason Modal */}
-      <Modal
+      <BottomSheetModal
         visible={!!banTarget}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setBanTarget(null)}
+        onClose={() => setBanTarget(null)}
+        contentStyle={s.modalCard}
       >
-        <View style={s.modalOverlay}>
-          <View style={[s.modalCard, { paddingBottom: insets.bottom + 20 }]}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>Ban {banTarget?.name}</Text>
-              <Pressable onPress={() => setBanTarget(null)}>
-                <Feather name="x" size={20} color={C.ink} />
-              </Pressable>
-            </View>
-
-            <Text style={s.inputLabel}>BAN REASON *</Text>
-            <TextInput
-              style={[s.modalInput, { height: 80, textAlignVertical: 'top', paddingTop: 10 }]}
-              multiline
-              numberOfLines={3}
-              placeholder="Provide a reason for suspending this account..."
-              placeholderTextColor="#9EA3AF"
-              value={banReasonInput}
-              onChangeText={setBanReasonInput}
-            />
-
-            <Pressable style={[s.confirmStoreBtn, { backgroundColor: C.danger }]} onPress={handleConfirmBan}>
-              <Text style={s.confirmStoreBtnText}>Confirm Ban</Text>
-            </Pressable>
-          </View>
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Ban {banTarget?.name}</Text>
+          <Pressable onPress={() => setBanTarget(null)} hitSlop={12}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
         </View>
-      </Modal>
-    </View>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.inputLabel}>BAN REASON *</Text>
+          <TextInput
+            style={[s.modalInput, { height: 80, textAlignVertical: 'top', paddingTop: 10 }]}
+            multiline
+            numberOfLines={3}
+            placeholder="Provide a reason for suspending this account..."
+            placeholderTextColor="#9EA3AF"
+            value={banReasonInput}
+            onChangeText={setBanReasonInput}
+          />
+
+          <Pressable
+            style={[s.confirmStoreBtn, { backgroundColor: C.danger }, actionLoading && { opacity: 0.7 }]}
+            disabled={actionLoading}
+            onPress={handleConfirmBan}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={s.confirmStoreBtnText}>Confirm Ban</Text>
+            )}
+          </Pressable>
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -1800,7 +1849,11 @@ const s = StyleSheet.create({
     fontFamily: F.sansRegular, fontSize: 12, color: C.ink2, textAlign: 'center',
     marginTop: 4, paddingHorizontal: 20,
   },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
+  loadErrorBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#FDECEC', borderRadius: 12, padding: 10, marginBottom: 12,
+  },
+  loadErrorText: { flex: 1, fontFamily: F.sansRegular, fontSize: 12, color: C.danger },
   modalCard: {
     backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24,
     paddingHorizontal: 22, paddingTop: 20,

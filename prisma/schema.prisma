@@ -29,6 +29,7 @@ model User {
   skinType            String?
   skinConcerns        String? // comma-separated legacy; prefer SkinProfile
   onboardingCompleted Boolean?  @default(false)
+  onboardingSkipped   Boolean?  @default(false)
 
   /// saved default delivery location (OpenStreetMap coordinates)
   latitude           Float?

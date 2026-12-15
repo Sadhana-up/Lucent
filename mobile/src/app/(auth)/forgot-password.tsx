@@ -21,6 +21,7 @@ export default function ForgotPassword() {
   const emailOk = /^\S+@\S+\.\S+$/.test(email.trim());
 
   const sendCode = async () => {
+    if (loading) return;
     setError('');
     if (!emailOk) {
       setError('Enter the email address you signed up with.');
@@ -39,6 +40,7 @@ export default function ForgotPassword() {
   };
 
   const reset = async () => {
+    if (loading) return;
     setError('');
     if (code.trim().length < 6 || password.length < 8) {
       setError('Enter the 6-digit code and a password of at least 8 characters.');
@@ -90,6 +92,7 @@ export default function ForgotPassword() {
           <Field
             label="Email" icon="mail" value={email} onChangeText={setEmail} placeholder="you@example.com" valid={emailOk}
             keyboardType="email-address" autoCapitalize="none" autoComplete="email" textContentType="emailAddress"
+            returnKeyType="send" onSubmitEditing={() => void sendCode()}
           />
           {!!error && <ErrorNote text={error} />}
           <Button label="Send code" arrow loading={loading} onPress={sendCode} />
@@ -103,6 +106,7 @@ export default function ForgotPassword() {
           <Field
             label="New password" icon="lock" secure value={password} onChangeText={setPassword}
             placeholder="At least 8 characters" autoCapitalize="none" textContentType="newPassword"
+            returnKeyType="go" onSubmitEditing={() => void reset()}
           />
           {!!error && <ErrorNote text={error} />}
           <Button label="Reset password" arrow loading={loading} onPress={reset} />

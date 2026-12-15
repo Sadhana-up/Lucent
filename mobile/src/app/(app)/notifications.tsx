@@ -109,7 +109,11 @@ export default function NotificationsScreen() {
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Pressable style={s.backBtn} onPress={() => router.back()} hitSlop={10}>
+        <Pressable
+          style={s.backBtn}
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/dashboard'))}
+          hitSlop={10}
+        >
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
@@ -119,6 +123,7 @@ export default function NotificationsScreen() {
         <Pressable
           style={[s.markAllBtn, (markingAll || unread === 0) && { opacity: 0.45 }]}
           disabled={markingAll || unread === 0}
+          hitSlop={{ top: 8, bottom: 8 }}
           onPress={markAllRead}
         >
           {markingAll ? (
@@ -136,6 +141,7 @@ export default function NotificationsScreen() {
           <RefreshControl
             refreshing={refreshing}
             tintColor={C.sage}
+            colors={[C.sage]}
             onRefresh={() => {
               setRefreshing(true);
               void load(true);

@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
-import type { SellerOrder } from "@/lib/orders";
-import {
-  OrderError,
-  ORDER_INCLUDE,
-  sellerUpdateFulfillment,
-  type OrderWithRelations,
-} from "@/lib/order-service";
+import { OrderError, ORDER_INCLUDE, sellerUpdateFulfillment } from "@/lib/order-service";
+import { serializeSellerOrder } from "@/lib/seller-order";
 
 async function authorizeSeller(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
@@ -17,10 +12,17 @@ async function authorizeSeller(request: NextRequest) {
 
   const sellerProfile = await prisma.sellerProfile.findUnique({
     where: { userId: session.user.id },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, isVerified: true },
   });
 
-  if (sellerProfile) return { sellerProfile, userId: session.user.id } as const;
+  if (sellerProfile?.isVerified) return { sellerProfile, userId: session.user.id } as const;
+
+  if (sellerProfile) {
+    return {
+      status: 403,
+      error: "Your seller account is pending verification.",
+    } as const;
+  }
 
   return {
     status: 403,
@@ -32,57 +34,6 @@ function cleanString(value: unknown, maxLength: number): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed ? trimmed.slice(0, maxLength) : null;
-}
-
-function serializeSellerOrder(order: OrderWithRelations, sellerId: string): SellerOrder {
-  const fulfillment = order.fulfillments.find((row) => row.sellerId === sellerId);
-  const items = order.items.filter((item) => item.product.sellerId === sellerId);
-
-  return {
-    id: order.id,
-    orderNumber: order.orderNumber,
-    status: fulfillment?.status ?? order.status,
-    orderStatus: order.status,
-    paymentStatus: order.paymentStatus,
-    paymentProvider: order.paymentProvider,
-    totalAmount: Number(order.totalAmount),
-    sellerSubtotal: items.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0),
-    shippingAddress: order.shippingAddress,
-    latitude: order.latitude,
-    longitude: order.longitude,
-    contactPhone: order.contactPhone,
-    notes: order.notes,
-    trackingNumber: fulfillment?.trackingNumber ?? null,
-    carrier: fulfillment?.carrier ?? null,
-    fulfillmentId: fulfillment?.id ?? null,
-    cashCollectedAt: fulfillment?.cashCollectedAt?.toISOString() ?? null,
-    canMarkCashCollected:
-      order.paymentProvider === "cod" &&
-      fulfillment?.status === "DELIVERED" &&
-      !fulfillment.cashCollectedAt,
-    isMultiSeller: order.fulfillments.length > 1,
-    cancelledAt: fulfillment?.cancelledAt?.toISOString() ?? order.cancelledAt?.toISOString() ?? null,
-    cancelReason: fulfillment?.cancelReason ?? order.cancelReason,
-    refundStatus: order.refundStatus,
-    refundReason: order.refundReason,
-    refundRequestedAt: order.refundRequestedAt?.toISOString() ?? null,
-    refundedAt: order.refundedAt?.toISOString() ?? null,
-    returnRequestedAt: order.returnRequestedAt?.toISOString() ?? null,
-    createdAt: order.createdAt.toISOString(),
-    updatedAt: order.updatedAt.toISOString(),
-    customer: order.customer,
-    items: items.map((item) => ({
-      id: item.id,
-      quantity: item.quantity,
-      price: Number(item.price),
-      product: {
-        id: item.product.id,
-        title: item.product.title,
-        slug: item.product.slug,
-        images: item.product.images.map((image) => ({ url: image.url })),
-      },
-    })),
-  };
 }
 
 export async function GET(request: NextRequest) {

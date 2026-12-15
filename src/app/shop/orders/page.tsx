@@ -32,36 +32,53 @@ const STATUS_CONFIG: Record<string, { icon: typeof Clock; color: string; label: 
 export default function OrdersPage() {
   const [orders, setOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-  const fetchOrders = () => {
-    fetch("/api/orders")
-      .then((res) => res.json())
-      .then((data) => setOrders(Array.isArray(data) ? data : data?.orders || []))
-      .catch(() => setOrders([]))
-      .finally(() => setLoading(false));
+  const fetchOrders = async () => {
+    setLoading(true);
+    setLoadError("");
+    try {
+      const res = await fetch("/api/orders", { cache: "no-store" });
+      if (res.status === 401) {
+        setLoadError("Your session has expired. Please sign in again to view your orders.");
+        return;
+      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "Could not load your orders.");
+      setOrders(Array.isArray(data) ? data : data?.orders || []);
+    } catch (err) {
+      console.error("Failed to load orders:", err);
+      setLoadError(err instanceof Error ? err.message : "Could not load your orders.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    fetchOrders();
+    void fetchOrders();
   }, []);
 
   const handleCancelOrder = async (orderId: string) => {
     if (!confirm("Are you sure you want to cancel this order?")) return;
     setCancellingId(orderId);
+    setActionError("");
     try {
       const res = await fetch(`/api/orders/${orderId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "cancel", reason: "Cancelled by customer" }),
       });
-      if (res.ok) {
-        setOrders((prev) =>
-          prev.map((o) => (o.id === orderId ? { ...o, status: "CANCELLED" } : o))
-        );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.error || "Could not cancel the order.");
       }
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, status: "CANCELLED" } : o))
+      );
     } catch (err) {
-      console.error("Failed to cancel order:", err);
+      setActionError(err instanceof Error ? err.message : "Could not cancel the order.");
     } finally {
       setCancellingId(null);
     }
@@ -78,9 +95,21 @@ export default function OrdersPage() {
             <p className="text-xs text-[#8C8C85] mt-0.5">Track real-time status and view details of your botanical formulations</p>
           </div>
         </div>
+        {actionError && (
+          <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {actionError}
+          </div>
+        )}
         {loading ? (
           <div className="flex justify-center py-20">
             <div className="w-8 h-8 border-4 rounded-full animate-spin" style={{ borderColor: C.border, borderTopColor: C.primary }} />
+          </div>
+        ) : loadError ? (
+          <div role="alert" className="text-center py-20">
+            <Package size={48} style={{ color: "#b54a4a" }} className="mx-auto mb-4" />
+            <h2 className="text-xl font-semibold mb-2" style={{ color: C.text }}>Couldn&apos;t load orders</h2>
+            <p className="text-sm mb-6" style={{ color: C.textSecondary }}>{loadError}</p>
+            <Button variant="premium" onClick={() => void fetchOrders()}>Try Again</Button>
           </div>
         ) : orders.length === 0 ? (
           <div className="text-center py-20">

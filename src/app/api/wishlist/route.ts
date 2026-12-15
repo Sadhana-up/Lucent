@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { trackActivity } from "@/lib/activity";
+import { parsePagination } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,9 +12,11 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const page = Math.max(1, parseInt(searchParams.get("page") ?? "1"));
-    const limit = Math.min(50, Math.max(1, parseInt(searchParams.get("limit") ?? "20")));
-    const skip = (page - 1) * limit;
+    const pagination = parsePagination(searchParams, { defaultLimit: 20, maxLimit: 50 });
+    if (!pagination) {
+      return NextResponse.json({ error: "Invalid pagination parameters." }, { status: 400 });
+    }
+    const { page, limit, skip } = pagination;
 
     const [items, total] = await Promise.all([
       prisma.wishlist.findMany({
@@ -64,25 +67,39 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => null);
-    const { productId } = body ?? {};
+    const productId = body?.productId;
 
-    if (!productId) {
+    if (!productId || typeof productId !== "string") {
       return NextResponse.json({ error: "productId is required" }, { status: 400 });
+    }
+
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true, status: true, deletedAt: true },
+    });
+    if (!product || product.status !== "ACTIVE" || product.deletedAt) {
+      return NextResponse.json({ error: "Product not available" }, { status: 400 });
     }
 
     const existing = await prisma.wishlist.findUnique({
       where: { userId_productId: { userId: session.user.id, productId } },
+      select: { id: true },
     });
 
     if (existing) {
-      // Toggle off
-      await prisma.wishlist.delete({ where: { id: existing.id } });
+      // Conditional delete makes concurrent toggles idempotent.
+      await prisma.wishlist.deleteMany({ where: { id: existing.id } });
       return NextResponse.json({ wishlisted: false });
     }
 
-    await prisma.wishlist.create({
-      data: { userId: session.user.id, productId },
-    });
+    try {
+      await prisma.wishlist.create({
+        data: { userId: session.user.id, productId },
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code !== "P2002") throw error;
+      return NextResponse.json({ wishlisted: true });
+    }
 
     trackActivity({ userId: session.user.id, type: "WISHLIST", productId });
 
