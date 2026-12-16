@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import {
   canBuyerCancelOrder,
   canFulfillmentBeCancelled,
+  canRequestRefund,
+  canRequestReturn,
+  canSellerMarkRefunded,
+  canSellerReviewRefund,
   canSellerSetStatus,
   deriveParentOrderStatus,
 } from "../../src/lib/orders";
@@ -37,4 +41,32 @@ test("seller transitions are restricted", () => {
   assert.equal(canSellerSetStatus("PENDING", "DELIVERED"), false);
   assert.equal(canSellerSetStatus("SHIPPED", "DELIVERED"), true);
   assert.equal(canSellerSetStatus("DELIVERED", "CANCELLED"), false);
+  assert.equal(canSellerSetStatus("RETURN_REQUESTED", "RETURNED"), true);
+  assert.equal(canSellerSetStatus("RETURNED", "REFUNDED"), true);
+  assert.equal(canSellerSetStatus("RETURNED", "SHIPPED"), false);
+});
+
+test("return and refund eligibility guards enforce valid order states", () => {
+  assert.equal(canRequestReturn({ status: "DELIVERED" }), true);
+  assert.equal(canRequestReturn({ status: "SHIPPED" }), false);
+  assert.equal(canRequestReturn({ status: "RETURN_REQUESTED" }), false);
+
+  assert.equal(
+    canRequestRefund({ status: "DELIVERED", paymentStatus: "PAID", refundStatus: "NONE" }),
+    true,
+  );
+  assert.equal(
+    canRequestRefund({ status: "DELIVERED", paymentStatus: "UNPAID", refundStatus: "NONE" }),
+    false,
+  );
+  assert.equal(
+    canRequestRefund({ status: "CANCELLED", paymentStatus: "PAID", refundStatus: "NONE" }),
+    false,
+  );
+
+  assert.equal(canSellerReviewRefund("REQUESTED"), true);
+  assert.equal(canSellerReviewRefund("NONE"), false);
+  assert.equal(canSellerMarkRefunded("APPROVED"), true);
+  assert.equal(canSellerMarkRefunded("PROCESSING"), true);
+  assert.equal(canSellerMarkRefunded("REQUESTED"), false);
 });

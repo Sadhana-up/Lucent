@@ -1,106 +1,104 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  ShoppingBag,
-  Bell,
-  User,
-  LogOut,
-  ChevronDown,
-  LayoutDashboard,
-  Package,
-  MapPin,
-  Sparkles,
-  Store,
-  ShieldCheck,
-  Menu,
-  X,
-  Search,
-  CheckCircle2,
-  Heart,
-  SlidersHorizontal,
   ArrowUpRight,
+  Bell,
+  CheckCircle2,
+  ChevronDown,
+  Heart,
+  LayoutDashboard,
+  LogOut,
+  MapPin,
+  Menu,
+  Package,
+  Search,
+  ShieldCheck,
+  ShoppingBag,
+  SlidersHorizontal,
+  Store,
+  Truck,
+  User,
+  X,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryDark: "#1E3D2A",
-  primaryGhost: "rgba(45, 90, 61, 0.08)",
-  accent: "#7C6BEA",
-  bg: "#FAF6F0",
-  bgWarm: "#F5EFEB",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#8C8C85",
-  border: "#EAE2D9",
-  borderLight: "#F4EFE7",
-  danger: "#B54A4A",
-};
+import { Button } from "@/components/ui/button";
+import { ConsultIcon } from "@/components/icons/consult-icon";
+import { ThemeToggle } from "@/components/theme-provider";
+import { EXPO_EASE, ScrollProgressLine } from "@/components/motion/primitives";
+import { cn } from "@/lib/utils";
 
 interface StoreNavbarProps {
   className?: string;
   transparentOnTop?: boolean;
 }
 
+const NAV_LINKS = [
+  { label: "Shop", href: "/shop", exact: true },
+  { label: "Apothecaries", href: "/shops" },
+  { label: "AI Consult", href: "/chat", isAi: true },
+  { label: "Routine Builder", href: "/shop/routine" },
+];
+
 export function StoreNavbar({ className = "", transparentOnTop = false }: StoreNavbarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const prefersReduced = useReducedMotion();
   const { data: session, isPending } = authClient.useSession();
 
   const [scrolled, setScrolled] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [cartCount, setCartCount] = useState(0);
   const [unreadCount, setUnreadCount] = useState(0);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const visibleUnreadCount = session?.user ? unreadCount : 0;
 
-  // Monitor scroll for header background
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+  const mobileDrawerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 12);
-    };
+    const handleScroll = () => setScrolled(window.scrollY > 14);
     handleScroll();
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Sync cart count — always server-side when logged in; zero when logged out
   useEffect(() => {
     if (isPending) return;
 
     const fetchCartCount = async () => {
-      if (session?.user) {
-        try {
-          const res = await fetch("/api/cart");
-          if (res.ok) {
-            const data = await res.json();
-            const count = (data.items ?? []).reduce(
-              (acc: number, item: { quantity?: number }) => acc + (item.quantity || 1),
-              0
-            );
-            setCartCount(count);
-          } else {
-            setCartCount(0);
-          }
-        } catch {
-          setCartCount(0);
-        }
+      if (!session?.user) {
+        setCartCount(0);
         return;
       }
-
       try {
-        localStorage.removeItem("lucent_cart");
-      } catch {}
-      setCartCount(0);
+        const res = await fetch("/api/cart", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          const count = (data.items ?? []).reduce(
+            (acc: number, item: { quantity?: number }) => acc + (item.quantity || 1),
+            0,
+          );
+          setCartCount(count);
+        } else {
+          setCartCount(0);
+        }
+      } catch {
+        setCartCount(0);
+      }
     };
 
-    fetchCartCount();
+    void fetchCartCount();
 
-    const handleStorage = () => fetchCartCount();
+    const handleStorage = () => void fetchCartCount();
     window.addEventListener("storage", handleStorage);
     window.addEventListener("cart-updated", handleStorage);
     window.addEventListener("focus", handleStorage);
@@ -112,24 +110,18 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
     };
   }, [session?.user, isPending]);
 
-  // Notification badge — refreshed on navigation, focus and after the inbox
-  // marks something read. No socket/push is required.
   useEffect(() => {
-    if (isPending) return;
-    if (!session?.user) {
-      setUnreadCount(0);
-      return;
-    }
+    if (isPending || !session?.user) return;
 
     let active = true;
     const loadUnread = async () => {
       try {
-        const res = await fetch("/api/notifications?limit=1");
+        const res = await fetch("/api/notifications?limit=1", { cache: "no-store" });
         if (!res.ok) return;
         const data = await res.json();
         if (active) setUnreadCount(data.unread ?? 0);
       } catch {
-        // A badge failure must never break navigation.
+        // Badge failure must never disrupt navigation.
       }
     };
 
@@ -148,7 +140,6 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
     };
   }, [session?.user, isPending, pathname]);
 
-  // Click outside + Escape listener for user dropdown
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
@@ -157,11 +148,15 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (mobileMenuOpen) {
+          setMobileMenuOpen(false);
+          mobileToggleRef.current?.focus();
+        }
         setDropdownOpen(false);
-        setMobileMenuOpen(false);
+        setSearchOpen(false);
       }
     };
-    if (dropdownOpen || mobileMenuOpen) {
+    if (dropdownOpen || mobileMenuOpen || searchOpen) {
       document.addEventListener("mousedown", handleClickOutside);
       document.addEventListener("keydown", handleKeyDown);
     }
@@ -169,21 +164,36 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [dropdownOpen, mobileMenuOpen]);
+  }, [dropdownOpen, mobileMenuOpen, searchOpen]);
 
-  // Close menus helper for navigation links
+  useEffect(() => {
+    if (mobileMenuOpen) {
+      const prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      requestAnimationFrame(() => {
+        mobileDrawerRef.current?.querySelector<HTMLElement>("a, button, input")?.focus();
+      });
+      return () => {
+        document.body.style.overflow = prevOverflow;
+      };
+    }
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [searchOpen]);
+
   const closeMenus = () => {
     setDropdownOpen(false);
     setMobileMenuOpen(false);
+    setSearchOpen(false);
   };
 
   const handleSignOut = async () => {
-    setDropdownOpen(false);
-    setMobileMenuOpen(false);
+    closeMenus();
     setCartCount(0);
-    try {
-      localStorage.removeItem("lucent_cart");
-    } catch {}
     try {
       await authClient.signOut();
     } catch (err) {
@@ -193,441 +203,137 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
     router.refresh();
   };
 
-  const userRole = (session?.user as { role?: string })?.role;
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = searchQuery.trim();
+    closeMenus();
+    router.push(trimmed ? `/shop?search=${encodeURIComponent(trimmed)}` : "/shop");
+  };
+
+  const userRole = (session?.user as { role?: string } | undefined)?.role;
   const isSeller = userRole === "seller";
   const isAdmin = userRole === "admin";
 
-  const navLinks = [
-    { label: "Shop", href: "/shop", exact: true },
-    { label: "Apothecaries", href: "/shops" },
-    { label: "AI Consult", href: "/chat", badge: "AI" },
-    { label: "Routine Builder", href: "/shop/routine" },
-  ];
-
   const isLinkActive = (link: { href: string; exact?: boolean }) => {
     if (link.href === "/") return pathname === "/";
-    if (link.href.startsWith("/#")) return false;
-    if (link.exact) {
-      // Avoid matching /shop/routine or /shop/cart when on /shop
-      return pathname === link.href;
-    }
+    if (link.exact) return pathname === link.href;
     return pathname === link.href || pathname.startsWith(link.href + "/");
   };
 
-  const headerBg =
-    transparentOnTop && !scrolled
-      ? "rgba(250, 246, 240, 0.55)"
-      : "rgba(250, 246, 240, 0.88)";
-
   return (
-    <header
-      className={`sticky top-0 z-40 transition-all duration-300 ${className}`}
-      style={{
-        background: headerBg,
-        backdropFilter: "blur(20px) saturate(1.6)",
-        WebkitBackdropFilter: "blur(20px) saturate(1.6)",
-        borderBottom: `1px solid ${scrolled ? "rgba(234, 226, 217, 0.9)" : "rgba(234, 226, 217, 0.45)"}`,
-        boxShadow: scrolled ? "0 8px 30px -12px rgba(26, 29, 33, 0.08)" : "none",
-      }}
-    >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[72px] flex items-center justify-between gap-4">
-        {/* Brand identity */}
-        <Link href="/" className="flex items-center gap-3 group shrink-0">
-          <div className="relative h-9 w-9 overflow-hidden rounded-xl border border-[#EAE2D9] bg-white shadow-xs transition-transform duration-300 group-hover:scale-[1.03]">
-            <img
-              src="/logo.jpeg"
-              alt="Lucent Logo"
-              className="h-full w-full object-cover"
-            />
-          </div>
-          <div className="flex flex-col">
-            <span
-              className="font-serif text-2xl font-bold tracking-tight leading-none transition-colors"
-              style={{ color: C.primaryDark }}
-            >
-              Lucent
-            </span>
-            <span
-              className="text-[9px] uppercase tracking-[0.22em] font-semibold mt-0.5"
-              style={{ color: C.textMuted }}
-            >
-              Botanical Dermatology
+    <>
+      <ScrollProgressLine />
+
+      {/* Top Editorial Utility Ribbon */}
+      <div className="border-b border-footer-border bg-hero text-hero-foreground">
+        <div className="mx-auto flex h-8 max-w-7xl items-center justify-between gap-4 px-3 text-[11px] font-medium sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2 truncate">
+            <Truck className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+            <span className="truncate">
+              Verified botanical apothecaries · Cash on Delivery across Nepal
             </span>
           </div>
-        </Link>
-
-        {/* Center editorial navigation */}
-        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1 lg:gap-1.5">
-          {navLinks.map((link) => {
-            const active = isLinkActive(link);
-            return (
-              <Link
-                key={link.label}
-                href={link.href}
-                className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[13px] transition-all duration-200 whitespace-nowrap ${
-                  active
-                    ? "font-semibold text-[#1E3D2A] bg-[#2D5A3D]/[0.08]"
-                    : "font-medium text-[#5A5F6B] hover:text-[#1A1D21] hover:bg-white/70"
-                }`}
-              >
-                <span>{link.label}</span>
-                {link.badge && (
-                  <span
-                    className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full leading-none ${
-                      active
-                        ? "bg-[#7C6BEA] text-white"
-                        : "bg-[#7C6BEA]/12 text-[#6352CA]"
-                    }`}
-                  >
-                    {link.badge}
-                  </span>
-                )}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
-                    style={{ background: C.primary }}
-                  />
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Right action group */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          {/* Quick search button */}
-          <Link
-            href="/shop"
-            title="Browse formulations"
-            aria-label="Browse formulations"
-            className="w-9 h-9 rounded-full flex items-center justify-center transition-all text-[#5A5F6B] hover:text-[#1E3D2A] hover:bg-white border border-transparent hover:border-[#EAE2D9]"
-          >
-            <Search size={16} />
-          </Link>
-
-          {/* Notifications inbox */}
-          {session?.user && (
+          <div className="hidden shrink-0 items-center gap-4 sm:flex">
             <Link
-              href="/shop/notifications"
-              className="relative w-9 h-9 rounded-full flex items-center justify-center transition-all text-[#1E3D2A] bg-white/90 hover:bg-white border border-[#EAE2D9] shadow-2xs hover:border-[#2D5A3D]/40"
-              title="Notifications"
-              aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
+              href="/shop/orders"
+              className="opacity-85 transition-opacity hover:opacity-100 hover:underline underline-offset-4"
             >
-              <Bell size={16} />
-              {unreadCount > 0 && (
-                <span
-                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 text-[10px] font-bold tabular-nums text-white rounded-full flex items-center justify-center shadow-xs ring-2 ring-[#FAF6F0]"
-                  style={{ background: C.danger }}
-                >
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              )}
+              Track Order
             </Link>
-          )}
-
-          {/* Cart Icon with reactive counter badge */}
-          <Link
-            href="/shop/cart"
-            className="relative w-9 h-9 rounded-full flex items-center justify-center transition-all text-[#1E3D2A] bg-white/90 hover:bg-white border border-[#EAE2D9] shadow-2xs hover:border-[#2D5A3D]/40"
-            title="View Bag"
-            aria-label={`View bag${cartCount > 0 ? `, ${cartCount} items` : ""}`}
-          >
-            <ShoppingBag size={16} />
-            {cartCount > 0 && (
-              <span
-                className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 text-[10px] font-bold tabular-nums text-white rounded-full flex items-center justify-center shadow-xs ring-2 ring-[#FAF6F0]"
-                style={{ background: C.primary }}
-              >
-                {cartCount > 99 ? "99+" : cartCount}
-              </span>
-            )}
-          </Link>
-
-          {/* User Account / Sign In State */}
-          {session?.user ? (
-            <div className="relative" ref={dropdownRef}>
-              <button
-                type="button"
-                onClick={() => setDropdownOpen(!dropdownOpen)}
-                className={`flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border transition-all duration-200 cursor-pointer ${
-                  dropdownOpen
-                    ? "border-[#2D5A3D]/50 bg-white shadow-sm ring-2 ring-[#2D5A3D]/10"
-                    : "border-[#EAE2D9] bg-white/90 hover:bg-white hover:border-[#2D5A3D]/30"
-                }`}
-                aria-expanded={dropdownOpen}
-                aria-haspopup="true"
-              >
-                {session.user.image ? (
-                  <img
-                    src={session.user.image}
-                    alt={session.user.name || "User"}
-                    referrerPolicy="no-referrer"
-                    className="w-7 h-7 rounded-full object-cover border border-[#EAE2D9]"
-                  />
-                ) : (
-                  <div
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white"
-                    style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}
-                  >
-                    {session.user.name?.[0]?.toUpperCase() || <User size={13} />}
-                  </div>
-                )}
-                <span className="text-xs font-semibold text-[#1A1D21] max-w-[85px] sm:max-w-[110px] truncate hidden sm:inline-block">
-                  {session.user.name?.split(" ")[0] || "Account"}
-                </span>
-                <ChevronDown
-                  size={13}
-                  className={`text-[#8C8C85] transition-transform duration-200 ${
-                    dropdownOpen ? "rotate-180 text-[#2D5A3D]" : ""
-                  }`}
-                />
-              </button>
-
-              {/* Floating Luxury Account Dropdown Menu */}
-              {dropdownOpen && (
-                <div
-                  onClick={closeMenus}
-                  className="absolute right-0 mt-2.5 w-72 bg-white rounded-2xl border border-[#EAE2D9] py-2 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
-                  style={{
-                    boxShadow: "0 20px 50px -12px rgba(26, 29, 33, 0.16), 0 4px 12px rgba(26, 29, 33, 0.04)",
-                  }}
-                >
-                  {/* User Profile Header Card */}
-                  <div className="mx-2 mb-1.5 px-3.5 py-3 rounded-xl bg-[#FAF6F0] border border-[#EAE2D9]/70 flex items-center gap-3">
-                    {session.user.image ? (
-                      <img
-                        src={session.user.image}
-                        alt={session.user.name || "User"}
-                        className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-xs shrink-0"
-                      />
-                    ) : (
-                      <div
-                        className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold text-white shadow-xs shrink-0"
-                        style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}
-                      >
-                        {session.user.name?.[0]?.toUpperCase() || <User size={16} />}
-                      </div>
-                    )}
-                    <div className="truncate flex-1">
-                      <p className="text-xs font-bold text-[#1A1D21] truncate">
-                        {session.user.name || "Lucent Member"}
-                      </p>
-                      <p className="text-[11px] text-[#8C8C85] truncate">{session.user.email}</p>
-                      <span
-                        className="inline-flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full mt-1"
-                        style={{
-                          background: isAdmin
-                            ? "rgba(124, 107, 234, 0.12)"
-                            : isSeller
-                            ? "rgba(217, 119, 6, 0.12)"
-                            : "rgba(45, 90, 61, 0.1)",
-                          color: isAdmin ? "#6352CA" : isSeller ? "#B45309" : "#2D5A3D",
-                        }}
-                      >
-                        {isAdmin ? (
-                          <>
-                            <ShieldCheck size={10} /> Platform Admin
-                          </>
-                        ) : isSeller ? (
-                          <>
-                            <Store size={10} /> Verified Artisan
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 size={10} /> Verified Member
-                          </>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Role-Specific Workspaces */}
-                  {isAdmin && (
-                    <div className="px-2 py-1.5 border-b border-[#EAE2D9]/60">
-                      <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8C8C85]">
-                        Admin Workspace
-                      </p>
-                      <Link
-                        href="/admin"
-                        className="flex items-center justify-between px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <ShieldCheck size={14} className="text-[#7C6BEA]" />
-                          <span>Admin Control Center</span>
-                        </span>
-                        <ArrowUpRight size={12} className="text-[#8C8C85]" />
-                      </Link>
-                    </div>
-                  )}
-
-                  {isSeller && (
-                    <div className="px-2 py-1.5 border-b border-[#EAE2D9]/60">
-                      <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8C8C85]">
-                        Seller Workspace
-                      </p>
-                      <Link
-                        href="/seller/dashboard"
-                        className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                      >
-                        <LayoutDashboard size={14} className="text-[#2D5A3D]" />
-                        <span>Seller Hub</span>
-                      </Link>
-                      <Link
-                        href="/seller/products"
-                        className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                      >
-                        <Package size={14} className="text-[#2D5A3D]" />
-                        <span>My Formulations</span>
-                      </Link>
-                      <Link
-                        href="/seller/orders"
-                        className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                      >
-                        <ShoppingBag size={14} className="text-[#2D5A3D]" />
-                        <span>Customer Orders</span>
-                      </Link>
-                    </div>
-                  )}
-
-                  {/* Standard Buyer Links */}
-                  <div className="px-2 py-1.5">
-                    <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8C8C85]">
-                      Your Rituals & Orders
-                    </p>
-                    <Link
-                      href="/shop/routine"
-                      className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                    >
-                      <SlidersHorizontal size={14} className="text-[#2D5A3D]" />
-                      <span>Daily Routine Builder</span>
-                    </Link>
-                    <Link
-                      href="/chat"
-                      className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                    >
-                      <Sparkles size={14} className="text-[#7C6BEA]" />
-                      <span>AI Skin Diagnostic</span>
-                    </Link>
-                    <Link
-                      href="/shop/dashboard"
-                      className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                    >
-                      <LayoutDashboard size={14} className="text-[#5A5F6B]" />
-                      <span>Account Overview</span>
-                    </Link>
-                    <Link
-                      href="/shop/orders"
-                      className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                    >
-                      <Package size={14} className="text-[#5A5F6B]" />
-                      <span>Orders & Tracking</span>
-                    </Link>
-                    <Link
-                      href="/shop/notifications"
-                      className="flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Bell size={14} className="text-[#5A5F6B]" />
-                        <span>Notifications</span>
-                      </span>
-                      {unreadCount > 0 && (
-                        <span
-                          className="min-w-[18px] h-[18px] px-1 text-[10px] font-bold tabular-nums text-white rounded-full flex items-center justify-center"
-                          style={{ background: C.danger }}
-                        >
-                          {unreadCount > 99 ? "99+" : unreadCount}
-                        </span>
-                      )}
-                    </Link>
-                    <Link
-                      href="/shop/wishlist"
-                      className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                    >
-                      <Heart size={14} className="text-[#5A5F6B]" />
-                      <span>Saved Wishlist</span>
-                    </Link>
-                    <Link
-                      href="/shop/account"
-                      className="flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium text-[#1A1D21] rounded-xl hover:bg-[#FAF6F0] hover:text-[#2D5A3D] transition-colors"
-                    >
-                      <MapPin size={14} className="text-[#5A5F6B]" />
-                      <span>Addresses & Skin Profile</span>
-                    </Link>
-                  </div>
-
-                  {/* Direct Logout */}
-                  <div className="px-2 pt-1.5 border-t border-[#EAE2D9]/70 mt-1">
-                    <button
-                      type="button"
-                      onClick={handleSignOut}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer text-left"
-                    >
-                      <LogOut size={14} className="text-rose-600" />
-                      <span>Sign Out</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <Link
-                href="/sign-in"
-                className="text-xs font-semibold text-[#5A5F6B] hover:text-[#1E3D2A] px-3 py-2 rounded-full transition-colors"
-              >
-                Sign In
-              </Link>
-              <Link
-                href="/sign-up"
-                className="text-xs font-semibold text-white px-4 py-2 rounded-full shadow-xs transition-all hover:brightness-110"
-                style={{ background: "linear-gradient(135deg, #1E3D2A, #2D5A3D)" }}
-              >
-                Join Lucent
-              </Link>
-            </div>
-          )}
-
-          {/* Mobile menu toggle */}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden w-9 h-9 rounded-full flex items-center justify-center text-[#1A1D21] bg-white/90 hover:bg-white border border-[#EAE2D9] transition-colors"
-            aria-label="Toggle mobile menu"
-            aria-expanded={mobileMenuOpen}
-          >
-            {mobileMenuOpen ? <X size={17} /> : <Menu size={17} />}
-          </button>
+            <span className="opacity-30" aria-hidden="true">
+              |
+            </span>
+            <Link
+              href="/seller/profile"
+              className="opacity-85 transition-opacity hover:opacity-100 hover:underline underline-offset-4"
+            >
+              Sell on Lucent
+            </Link>
+          </div>
         </div>
       </div>
 
-      {/* Mobile Drawer Navigation */}
-      {mobileMenuOpen && (
-        <div
-          onClick={closeMenus}
-          className="md:hidden bg-[#FAF6F0]/95 backdrop-blur-xl border-b border-[#EAE2D9] px-4 pt-2 pb-6 space-y-4 shadow-xl"
-        >
-          <nav className="flex flex-col space-y-1">
-            {navLinks.map((link) => {
+      <header
+        className={cn(
+          "sticky top-0 z-40 w-full border-b transition-[background-color,box-shadow,border-color] duration-250",
+          transparentOnTop && !scrolled
+            ? "border-border/50 bg-background/80 backdrop-blur-xl"
+            : scrolled
+              ? "border-border bg-background/92 shadow-[var(--shadow-card-hover)] backdrop-blur-xl"
+              : "border-border/80 bg-background/90 backdrop-blur-xl",
+          className,
+        )}
+      >
+        <div className="mx-auto flex h-[68px] max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8">
+          {/* Brand */}
+          <Link
+            href="/"
+            className="group flex min-w-0 shrink-0 items-center gap-2.5 rounded-xl py-1 pr-1"
+          >
+            <div className="relative size-9.5 shrink-0 overflow-hidden rounded-xl border border-border bg-card shadow-xs transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]">
+              <Image
+                src="/logo.jpeg"
+                alt="Lucent"
+                width={38}
+                height={38}
+                className="size-full object-cover"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="block font-serif text-xl font-bold leading-none tracking-tight text-primary-deep sm:text-2xl">
+                Lucent
+              </span>
+              <span className="mt-0.5 hidden text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground sm:block">
+                Botanical Dermatology
+              </span>
+            </div>
+          </Link>
+
+          {/* Desktop Primary Nav with Animated Shared Pill Indicator */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden lg:flex items-center gap-1 rounded-full border border-border/80 bg-card/75 p-1 shadow-[0_1px_2px_rgba(16,24,18,0.03)]"
+          >
+            {NAV_LINKS.map((link) => {
               const active = isLinkActive(link);
               return (
                 <Link
-                  key={link.label}
+                  key={link.href}
                   href={link.href}
-                  className={`flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-semibold transition-colors ${
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "relative inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm whitespace-nowrap transition-colors duration-150",
                     active
-                      ? "bg-[#2D5A3D] text-white shadow-xs"
-                      : "text-[#1A1D21] hover:bg-white"
-                  }`}
+                      ? "font-semibold text-primary-deep"
+                      : "font-medium text-text-secondary hover:text-foreground",
+                  )}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId={prefersReduced ? undefined : "lucent-nav-pill"}
+                      transition={{ duration: 0.28, ease: EXPO_EASE }}
+                      className="absolute inset-0 -z-10 rounded-full border border-primary/20 bg-primary/10"
+                    />
+                  )}
+                  {link.isAi && (
+                    <ConsultIcon
+                      className={cn(
+                        "size-3.5",
+                        active ? "text-accent" : "text-status-ai-fg",
+                      )}
+                    />
+                  )}
                   <span>{link.label}</span>
-                  {link.badge && (
+                  {link.isAi && (
                     <span
-                      className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                        active ? "bg-white/20 text-white" : "bg-[#7C6BEA]/15 text-[#6352CA]"
-                      }`}
+                      className={cn(
+                        "rounded-full px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none tracking-wider",
+                        active
+                          ? "bg-accent text-accent-foreground"
+                          : "bg-status-ai-bg text-status-ai-fg",
+                      )}
                     >
-                      {link.badge}
+                      AI
                     </span>
                   )}
                 </Link>
@@ -635,67 +341,527 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
             })}
           </nav>
 
-          {session?.user && (
-            <div className="pt-3 border-t border-[#EAE2D9] space-y-2.5">
-              <div className="px-3.5 py-2.5 bg-white rounded-2xl border border-[#EAE2D9] flex items-center justify-between">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-[#1A1D21] truncate">{session.user.name}</p>
-                  <p className="text-[11px] text-[#8C8C85] truncate">{session.user.email}</p>
-                </div>
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#2D5A3D]/10 text-[#2D5A3D] shrink-0">
-                  {userRole || "Member"}
-                </span>
-              </div>
+          {/* Right Action Cluster — fits 320px+ with zero overflow */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Desktop / Tablet Search Toggle */}
+            <button
+              type="button"
+              onClick={() => setSearchOpen((prev) => !prev)}
+              aria-label="Search formulations"
+              aria-expanded={searchOpen}
+              className={cn(
+                "hidden sm:inline-flex h-11 items-center justify-center gap-2 rounded-full border px-3 transition-colors cursor-pointer",
+                searchOpen
+                  ? "border-primary/45 bg-primary/8 text-primary"
+                  : "border-border bg-card text-text-secondary hover:border-border-strong hover:text-foreground",
+              )}
+            >
+              <Search className="size-4" aria-hidden="true" />
+              <span className="hidden xl:inline text-xs font-medium">Search</span>
+            </button>
 
-              <div className="grid grid-cols-2 gap-2">
-                <Link
-                  href="/shop/dashboard"
-                  className="px-3 py-2.5 bg-white rounded-xl text-xs font-semibold text-center border border-[#EAE2D9] hover:border-[#2D5A3D]/30"
-                >
-                  Dashboard
-                </Link>
-                <Link
-                  href="/shop/orders"
-                  className="px-3 py-2.5 bg-white rounded-xl text-xs font-semibold text-center border border-[#EAE2D9] hover:border-[#2D5A3D]/30"
-                >
-                  My Orders
-                </Link>
-                <Link
-                  href="/shop/notifications"
-                  className="px-3 py-2.5 bg-white rounded-xl text-xs font-semibold text-center border border-[#EAE2D9] hover:border-[#2D5A3D]/30"
-                >
-                  Notifications{unreadCount > 0 ? ` (${unreadCount > 99 ? "99+" : unreadCount})` : ""}
-                </Link>
-                {isAdmin && (
-                  <Link
-                    href="/admin"
-                    className="col-span-2 px-3 py-2.5 bg-[#7C6BEA]/10 text-[#5B4BC7] rounded-xl text-xs font-semibold text-center border border-[#7C6BEA]/25"
-                  >
-                    Admin Control Center
-                  </Link>
-                )}
-                {isSeller && (
-                  <Link
-                    href="/seller/dashboard"
-                    className="col-span-2 px-3 py-2.5 bg-amber-50 text-amber-900 rounded-xl text-xs font-semibold text-center border border-amber-200"
-                  >
-                    Seller Portal
-                  </Link>
-                )}
-              </div>
+            {/* Theme Toggle */}
+            <ThemeToggle className="hidden sm:inline-flex" />
 
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="w-full py-2.5 px-4 bg-rose-50 text-rose-700 hover:bg-rose-100 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            {/* Notifications (sm+ desktop/tablet; mobile accesses in drawer) */}
+            {session?.user && (
+              <Link
+                href="/shop/notifications"
+                aria-label={`Notifications${visibleUnreadCount > 0 ? `, ${visibleUnreadCount} unread` : ""}`}
+                className="relative hidden sm:inline-flex size-11 items-center justify-center rounded-full border border-border bg-card text-foreground hover:border-primary/45 hover:bg-muted/60 transition-colors"
               >
-                <LogOut size={14} />
-                <span>Sign Out</span>
-              </button>
-            </div>
-          )}
+                <Bell className="size-4.5" aria-hidden="true" />
+                {visibleUnreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-bold tabular-nums text-white ring-2 ring-background">
+                    {visibleUnreadCount > 99 ? "99+" : visibleUnreadCount}
+                  </span>
+                )}
+              </Link>
+            )}
+
+            {/* Bag Link — always visible at 44x44px */}
+            <Link
+              href="/shop/cart"
+              aria-label={`View bag${cartCount > 0 ? `, ${cartCount} items` : ""}`}
+              className="relative inline-flex size-11 items-center justify-center rounded-full border border-border bg-card text-foreground hover:border-primary/45 hover:bg-muted/60 transition-colors"
+            >
+              <ShoppingBag className="size-4.5" aria-hidden="true" />
+              {cartCount > 0 && (
+                <motion.span
+                  key={cartCount}
+                  initial={prefersReduced ? false : { scale: 0.7 }}
+                  animate={{ scale: 1 }}
+                  transition={{ duration: 0.22, ease: EXPO_EASE }}
+                  className="absolute -top-0.5 -right-0.5 flex min-w-[18px] h-[18px] items-center justify-center rounded-full bg-primary px-1 text-[11px] font-bold tabular-nums text-primary-foreground ring-2 ring-background"
+                >
+                  {cartCount > 99 ? "99+" : cartCount}
+                </motion.span>
+              )}
+            </Link>
+
+            {/* Account Menu / Auth CTAs */}
+            {session?.user ? (
+              <div className="relative hidden sm:block" ref={dropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setDropdownOpen((prev) => !prev)}
+                  aria-expanded={dropdownOpen}
+                  aria-haspopup="menu"
+                  aria-label="Open account menu"
+                  className={cn(
+                    "flex min-h-11 items-center gap-2 rounded-full border pl-1.5 pr-3 py-1 transition-colors cursor-pointer",
+                    dropdownOpen
+                      ? "border-primary/50 bg-card ring-2 ring-primary/15"
+                      : "border-border bg-card hover:border-primary/35",
+                  )}
+                >
+                  {session.user.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={session.user.image}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="size-7 rounded-full border border-border object-cover"
+                    />
+                  ) : (
+                    <span className="flex size-7 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+                      {session.user.name?.[0]?.toUpperCase() || <User className="size-3.5" aria-hidden="true" />}
+                    </span>
+                  )}
+                  <span className="hidden md:inline-block max-w-[110px] truncate text-xs font-semibold text-foreground">
+                    {session.user.name?.split(" ")[0] || "Account"}
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "size-3.5 text-muted-foreground transition-transform duration-150",
+                      dropdownOpen && "rotate-180 text-primary",
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                <AnimatePresence>
+                  {dropdownOpen && (
+                    <motion.div
+                      role="menu"
+                      onClick={closeMenus}
+                      initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.98 }}
+                      transition={{ duration: 0.18, ease: EXPO_EASE }}
+                      className="absolute right-0 mt-2 w-72 origin-top-right overflow-hidden rounded-2xl border border-border bg-card py-2 z-50 shadow-[var(--shadow-overlay)]"
+                    >
+                      <div className="mx-2 mb-1.5 flex items-center gap-3 rounded-xl border border-border-light bg-background px-3.5 py-3">
+                        {session.user.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={session.user.image}
+                            alt=""
+                            className="size-10 shrink-0 rounded-full border border-border object-cover"
+                          />
+                        ) : (
+                          <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">
+                            {session.user.name?.[0]?.toUpperCase() || <User className="size-4" aria-hidden="true" />}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-foreground">
+                            {session.user.name || "Lucent Member"}
+                          </p>
+                          <p className="truncate text-xs text-muted-foreground">{session.user.email}</p>
+                          <span
+                            className={cn(
+                              "mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                              isAdmin
+                                ? "bg-status-ai-bg text-status-ai-fg"
+                                : isSeller
+                                  ? "bg-status-warning-bg text-status-warning-fg"
+                                  : "bg-status-success-bg text-status-success-fg",
+                            )}
+                          >
+                            {isAdmin ? (
+                              <>
+                                <ShieldCheck className="size-3" aria-hidden="true" /> Platform Admin
+                              </>
+                            ) : isSeller ? (
+                              <>
+                                <Store className="size-3" aria-hidden="true" /> Seller Account
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="size-3" aria-hidden="true" /> Member
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+
+                      {isAdmin && (
+                        <div className="border-b border-border-light px-2 py-1.5">
+                          <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Admin Workspace
+                          </p>
+                          <Link
+                            href="/admin"
+                            role="menuitem"
+                            className="flex items-center justify-between rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <ShieldCheck className="size-4 text-accent" aria-hidden="true" />
+                              <span>Admin Console</span>
+                            </span>
+                            <ArrowUpRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                          </Link>
+                        </div>
+                      )}
+
+                      {isSeller && (
+                        <div className="border-b border-border-light px-2 py-1.5">
+                          <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Seller Workspace
+                          </p>
+                          <Link
+                            href="/seller/dashboard"
+                            role="menuitem"
+                            className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                          >
+                            <LayoutDashboard className="size-4 text-primary" aria-hidden="true" />
+                            <span>Seller Hub</span>
+                          </Link>
+                          <Link
+                            href="/seller/products"
+                            role="menuitem"
+                            className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                          >
+                            <Package className="size-4 text-primary" aria-hidden="true" />
+                            <span>Products</span>
+                          </Link>
+                          <Link
+                            href="/seller/orders"
+                            role="menuitem"
+                            className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                          >
+                            <ShoppingBag className="size-4 text-primary" aria-hidden="true" />
+                            <span>Seller Orders</span>
+                          </Link>
+                        </div>
+                      )}
+
+                      <div className="px-2 py-1.5">
+                        <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Your Account
+                        </p>
+                        <Link
+                          href="/shop/dashboard"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                        >
+                          <LayoutDashboard className="size-4 text-text-secondary" aria-hidden="true" />
+                          <span>Dashboard</span>
+                        </Link>
+                        <Link
+                          href="/shop/orders"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                        >
+                          <Package className="size-4 text-text-secondary" aria-hidden="true" />
+                          <span>Orders &amp; Tracking</span>
+                        </Link>
+                        <Link
+                          href="/shop/routine"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                        >
+                          <SlidersHorizontal className="size-4 text-primary" aria-hidden="true" />
+                          <span>Routine Builder</span>
+                        </Link>
+                        <Link
+                          href="/chat"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                        >
+                          <ConsultIcon className="size-4 text-accent" />
+                          <span>AI Consult</span>
+                        </Link>
+                        <Link
+                          href="/shop/wishlist"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                        >
+                          <Heart className="size-4 text-text-secondary" aria-hidden="true" />
+                          <span>Wishlist</span>
+                        </Link>
+                        <Link
+                          href="/shop/account"
+                          role="menuitem"
+                          className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-foreground hover:bg-background hover:text-primary transition-colors"
+                        >
+                          <MapPin className="size-4 text-text-secondary" aria-hidden="true" />
+                          <span>Account &amp; Addresses</span>
+                        </Link>
+                      </div>
+
+                      <div className="mt-1 border-t border-border-light px-2 pt-1.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={handleSignOut}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-status-danger-fg hover:bg-status-danger-bg transition-colors cursor-pointer"
+                        >
+                          <LogOut className="size-4" aria-hidden="true" />
+                          <span>Sign Out</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            ) : (
+              <div className="hidden sm:flex items-center gap-2">
+                <Button href="/sign-in" variant="ghost" size="sm">
+                  Sign In
+                </Button>
+                <Button href="/sign-up" variant="default" size="sm" className="rounded-full px-4">
+                  Join Lucent
+                </Button>
+              </div>
+            )}
+
+            {/* Mobile / Tablet Drawer Trigger (< lg) */}
+            <button
+              ref={mobileToggleRef}
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-nav-drawer"
+              className="lg:hidden inline-flex size-11 items-center justify-center rounded-full border border-border bg-card text-foreground hover:border-primary/40 transition-colors cursor-pointer"
+            >
+              {mobileMenuOpen ? (
+                <X className="size-5" aria-hidden="true" />
+              ) : (
+                <Menu className="size-5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </div>
-      )}
-    </header>
+
+        {/* Expandable Search Bar (Desktop/Tablet) */}
+        <AnimatePresence>
+          {searchOpen && (
+            <motion.div
+              initial={prefersReduced ? { opacity: 1 } : { opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+              transition={{ duration: 0.22, ease: EXPO_EASE }}
+              className="hidden sm:block overflow-hidden border-t border-border bg-card/98"
+            >
+              <form
+                onSubmit={handleSearchSubmit}
+                className="mx-auto flex max-w-2xl items-center gap-2 px-4 py-3 sm:px-6 lg:px-8"
+              >
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search cleansers, niacinamide, ceramides, or concerns..."
+                    aria-label="Search formulations"
+                    className="input-field-base w-full pl-10 pr-4 py-2 text-sm"
+                  />
+                </div>
+                <Button type="submit" size="sm">
+                  Search
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Close search bar"
+                  onClick={() => setSearchOpen(false)}
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </Button>
+              </form>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Mobile / Tablet Navigation Drawer */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.div
+              id="mobile-nav-drawer"
+              ref={mobileDrawerRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Mobile navigation"
+              initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: EXPO_EASE }}
+              className="lg:hidden fixed inset-x-0 top-[68px] bottom-0 z-50 overflow-y-auto border-t border-border bg-background px-4 pb-8 pt-4"
+            >
+              <form onSubmit={handleSearchSubmit} className="mb-4 flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search formulations or ingredients..."
+                    aria-label="Search formulations"
+                    className="input-field-base w-full pl-10 pr-3 py-2 text-sm"
+                  />
+                </div>
+                <Button type="submit" size="sm">
+                  Go
+                </Button>
+              </form>
+
+              <nav aria-label="Mobile primary navigation" className="space-y-1">
+                {NAV_LINKS.map((link) => {
+                  const active = isLinkActive(link);
+                  return (
+                    <Link
+                      key={link.href}
+                      href={link.href}
+                      onClick={closeMenus}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "flex min-h-11 items-center justify-between rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors",
+                        active
+                          ? "bg-primary text-primary-foreground"
+                          : "text-foreground hover:bg-card",
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        {link.isAi && <ConsultIcon className="size-4" />}
+                        {link.label}
+                      </span>
+                      {link.isAi && (
+                        <span
+                          className={cn(
+                            "rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider",
+                            active
+                              ? "bg-primary-foreground/20 text-primary-foreground"
+                              : "bg-status-ai-bg text-status-ai-fg",
+                          )}
+                        >
+                          AI
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </nav>
+
+              <div className="mt-4 flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-2.5">
+                <span className="text-xs font-semibold text-text-secondary">Appearance</span>
+                <ThemeToggle showLabel />
+              </div>
+
+              {session?.user ? (
+                <div className="mt-5 space-y-3 border-t border-border pt-4">
+                  <div className="flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-foreground">{session.user.name}</p>
+                      <p className="truncate text-xs text-muted-foreground">{session.user.email}</p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-status-success-bg px-2.5 py-1 text-xs font-semibold capitalize text-status-success-fg">
+                      {userRole || "Member"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <Link
+                      href="/shop/dashboard"
+                      onClick={closeMenus}
+                      className="flex min-h-11 items-center justify-center rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-primary/40"
+                    >
+                      Dashboard
+                    </Link>
+                    <Link
+                      href="/shop/orders"
+                      onClick={closeMenus}
+                      className="flex min-h-11 items-center justify-center rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-primary/40"
+                    >
+                      Orders &amp; Tracking
+                    </Link>
+                    <Link
+                      href="/shop/wishlist"
+                      onClick={closeMenus}
+                      className="flex min-h-11 items-center justify-center rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-primary/40"
+                    >
+                      Wishlist
+                    </Link>
+                    <Link
+                      href="/shop/notifications"
+                      onClick={closeMenus}
+                      className="flex min-h-11 items-center justify-center rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-primary/40"
+                    >
+                      Notifications{visibleUnreadCount > 0 ? ` (${visibleUnreadCount > 99 ? "99+" : visibleUnreadCount})` : ""}
+                    </Link>
+                    <Link
+                      href="/shop/account"
+                      onClick={closeMenus}
+                      className="col-span-2 flex min-h-11 items-center justify-center rounded-xl border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-primary/40"
+                    >
+                      Account &amp; Addresses
+                    </Link>
+
+                    {isAdmin && (
+                      <Link
+                        href="/admin"
+                        onClick={closeMenus}
+                        className="col-span-2 flex min-h-11 items-center justify-center rounded-xl border border-accent/30 bg-status-ai-bg px-3 text-xs font-semibold text-status-ai-fg"
+                      >
+                        Admin Console
+                      </Link>
+                    )}
+                    {isSeller && (
+                      <Link
+                        href="/seller/dashboard"
+                        onClick={closeMenus}
+                        className="col-span-2 flex min-h-11 items-center justify-center rounded-xl border border-status-warning-fg/25 bg-status-warning-bg px-3 text-xs font-semibold text-status-warning-fg"
+                      >
+                        Seller Hub
+                      </Link>
+                    )}
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    className="w-full"
+                    onClick={handleSignOut}
+                  >
+                    <LogOut className="size-4" aria-hidden="true" />
+                    Sign Out
+                  </Button>
+                </div>
+              ) : (
+                <div className="mt-5 grid grid-cols-2 gap-2.5 border-t border-border pt-4">
+                  <Button href="/sign-in" variant="outline" onClick={closeMenus} className="w-full">
+                    Sign In
+                  </Button>
+                  <Button href="/sign-up" variant="default" onClick={closeMenus} className="w-full">
+                    Join Lucent
+                  </Button>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </header>
+    </>
   );
 }

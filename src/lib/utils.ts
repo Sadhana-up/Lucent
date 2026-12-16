@@ -1,13 +1,13 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { formatCurrency as formatNprCurrency } from "@/lib/format"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
 export function formatCurrency(amount: number | string): string {
-  // Prisma Decimal values arrive as strings over JSON; coerce before formatting.
-  return `NPR ${Number(amount).toFixed(2)}`
+  return formatNprCurrency(amount)
 }
 
 export function validateNepaliPhone(phone: string): boolean {

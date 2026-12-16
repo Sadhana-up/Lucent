@@ -2,17 +2,48 @@
 
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ChevronDown, Sparkles, ArrowDown, Copy, Check, Send, ImagePlus, X, Leaf, Menu, Plus, Trash2, MessageSquare, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
+import {
+  ArrowDown,
+  Check,
+  ChevronDown,
+  Copy,
+  ImagePlus,
+  Menu,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import { ConsultIcon } from "@/components/icons/consult-icon";
 import { StoreNavbar } from "@/components/store-navbar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
+import { authClient } from "@/lib/auth-client";
+import { cn } from "@/lib/utils";
 
 const API_BASE = process.env.NEXT_PUBLIC_CHAT_API_BASE ?? "/api/chat";
 const SESSIONS_API_BASE = "/api/chat/sessions";
+const MAX_UPLOAD_IMAGES = 3;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 type Role = "user" | "assistant";
+
+type UploadedImage = {
+  file: File;
+  preview: string;
+  base64: string;
+  mimeType: string;
+};
 
 type Message = {
   role: Role;
@@ -25,13 +56,6 @@ type Message = {
   images?: UploadedImage[];
 };
 
-type UploadedImage = {
-  file: File;
-  preview: string;
-  base64: string;
-  mimeType: string;
-};
-
 type SessionSummary = {
   id: string;
   title: string;
@@ -39,40 +63,19 @@ type SessionSummary = {
   last_update_time: number;
 };
 
-/* ─── Design tokens ─── */
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryDark: "#1E3D2A",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  accent: "#7C6BEA",
-  accentLight: "#9B8DF0",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-  successBg: "rgba(45, 90, 61, 0.08)",
-  successFg: "#1E3D2A",
-};
-
-function parseSSE(buffer: string): { events: any[]; rest: string } {
+function parseSSE(buffer: string): { events: Array<Record<string, unknown>>; rest: string } {
   const parts = buffer.split("\n\n");
   const rest = parts.pop() ?? "";
-  const events: any[] = [];
+  const events: Array<Record<string, unknown>> = [];
   for (const part of parts) {
     const line = part.split("\n").find((l) => l.startsWith("data:"));
     if (!line) continue;
     const json = line.slice(5).trim();
     if (!json) continue;
     try {
-      events.push(JSON.parse(json));
+      events.push(JSON.parse(json) as Record<string, unknown>);
     } catch {
-      /* ignore malformed */
+      /* ignore malformed SSE frame */
     }
   }
   return { events, rest };
@@ -88,57 +91,92 @@ function formatRelativeTime(ts: number): string {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d ago`;
-  return new Date(ts * 1000).toLocaleDateString();
+  return new Date(ts * 1000).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
 }
 
-/* ─── Bouncing dot loader ─── */
-export function MessageLoading({ className = "text-[#2D5A3D]", style }: { className?: string; style?: React.CSSProperties }) {
+function MessageLoading({ className = "text-accent" }: { className?: string }) {
   const uid = useId();
   const idA = `spinnerA-${uid}`;
   const idB = `spinnerB-${uid}`;
 
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" className={className} style={style}>
+    <svg
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={className}
+    >
       <circle cx="4" cy="12" r="2" fill="currentColor">
-        <animate id={idA} begin={`0;${idB}.end+0.25s`} attributeName="cy" calcMode="spline" dur="0.6s" values="12;6;12" keySplines=".33,.66,.66,1;.33,0,.66,.33" />
+        <animate
+          id={idA}
+          begin={`0;${idB}.end+0.25s`}
+          attributeName="cy"
+          calcMode="spline"
+          dur="0.6s"
+          values="12;6;12"
+          keySplines=".33,.66,.66,1;.33,0,.66,.33"
+        />
       </circle>
       <circle cx="12" cy="12" r="2" fill="currentColor">
-        <animate begin={`${idA}.begin+0.1s`} attributeName="cy" calcMode="spline" dur="0.6s" values="12;6;12" keySplines=".33,.66,.66,1;.33,0,.66,.33" />
+        <animate
+          begin={`${idA}.begin+0.1s`}
+          attributeName="cy"
+          calcMode="spline"
+          dur="0.6s"
+          values="12;6;12"
+          keySplines=".33,.66,.66,1;.33,0,.66,.33"
+        />
       </circle>
       <circle cx="20" cy="12" r="2" fill="currentColor">
-        <animate id={idB} begin={`${idA}.begin+0.2s`} attributeName="cy" calcMode="spline" dur="0.6s" values="12;6;12" keySplines=".33,.66,.66,1;.33,0,.66,.33" />
+        <animate
+          id={idB}
+          begin={`${idA}.begin+0.2s`}
+          attributeName="cy"
+          calcMode="spline"
+          dur="0.6s"
+          values="12;6;12"
+          keySplines=".33,.66,.66,1;.33,0,.66,.33"
+        />
       </circle>
     </svg>
   );
 }
 
-/* ─── Markdown ─── */
 function CodeBlock({ code, language }: { code: string; language?: string }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
-    navigator.clipboard.writeText(code);
+    void navigator.clipboard.writeText(code);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
   return (
-    <div className="overflow-hidden rounded-xl border shadow-sm" style={{ borderColor: C.border, background: C.bgWarm }}>
-      <div className="flex items-center justify-between border-b px-4 py-2 font-mono text-[10px] uppercase tracking-widest" style={{ borderColor: C.border, color: C.textMuted }}>
-        <span>{language || "source"}</span>
-        <button onClick={handleCopy} className="flex items-center gap-1.5 transition-colors duration-200 hover:opacity-70" style={{ color: C.textMuted }}>
+    <div className="overflow-hidden rounded-xl border border-border bg-muted/60">
+      <div className="flex items-center justify-between border-b border-border px-3.5 py-2 font-mono text-xs text-text-secondary">
+        <span className="uppercase tracking-wider">{language || "notes"}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-text-secondary hover:text-foreground cursor-pointer"
+        >
           {copied ? (
             <>
-              <Check size={10} style={{ color: C.primary }} />
-              <span style={{ color: C.primary }}>Copied</span>
+              <Check className="size-3.5 text-primary" aria-hidden="true" />
+              <span className="text-primary">Copied</span>
             </>
           ) : (
             <>
-              <Copy size={10} />
+              <Copy className="size-3.5" aria-hidden="true" />
               <span>Copy</span>
             </>
           )}
         </button>
       </div>
-      <pre className="custom-scroll overflow-x-auto p-4 font-mono text-[11.5px] leading-relaxed" style={{ color: C.text }}>
+      <pre className="overflow-x-auto p-3.5 font-mono text-xs leading-relaxed text-foreground">
         <code>{code}</code>
       </pre>
     </div>
@@ -154,37 +192,86 @@ function Markdown({ content }: { content: string }) {
         components={{
           p: ({ children }) => <p className="leading-relaxed">{children}</p>,
           a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 transition-colors duration-200 hover:opacity-70" style={{ color: C.primary }}>
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-primary underline underline-offset-4 hover:text-primary-deep"
+            >
               {children}
             </a>
           ),
-          strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+          strong: ({ children }) => (
+            <strong className="font-semibold text-foreground">{children}</strong>
+          ),
           em: ({ children }) => <em className="italic">{children}</em>,
-          del: ({ children }) => <del className="opacity-60">{children}</del>,
-          ul: ({ children }) => <ul className="ml-5 list-disc space-y-1.5" style={{ color: C.primary }}>{children}</ul>,
-          ol: ({ children }) => <ol className="ml-5 list-decimal space-y-1.5" style={{ color: C.primary }}>{children}</ol>,
-          li: ({ children }) => <li className="pl-1.5 text-[13.5px] font-light leading-relaxed">{children}</li>,
-          h1: ({ children }) => <h2 className="text-[17px] font-medium tracking-wide">{children}</h2>,
-          h2: ({ children }) => <h3 className="text-[15px] font-medium tracking-wide">{children}</h3>,
-          h3: ({ children }) => <h4 className="text-[13px] font-semibold tracking-wide">{children}</h4>,
-          h4: ({ children }) => <h4 className="text-[12.5px] font-semibold tracking-wide opacity-90">{children}</h4>,
-          blockquote: ({ children }) => <blockquote className="border-l-2 pl-4 italic opacity-80" style={{ borderColor: C.accent }}>{children}</blockquote>,
-          hr: () => <hr style={{ borderColor: C.border }} />,
+          del: ({ children }) => <del className="opacity-65">{children}</del>,
+          ul: ({ children }) => (
+            <ul className="ml-5 list-disc space-y-1.5 text-foreground">
+              {children}
+            </ul>
+          ),
+          ol: ({ children }) => (
+            <ol className="ml-5 list-decimal space-y-1.5 text-foreground">
+              {children}
+            </ol>
+          ),
+          li: ({ children }) => (
+            <li className="pl-1 text-sm leading-relaxed text-text-secondary">
+              {children}
+            </li>
+          ),
+          h1: ({ children }) => (
+            <h2 className="text-base font-bold tracking-tight text-foreground">
+              {children}
+            </h2>
+          ),
+          h2: ({ children }) => (
+            <h3 className="text-sm font-bold tracking-tight text-foreground">
+              {children}
+            </h3>
+          ),
+          h3: ({ children }) => (
+            <h4 className="text-sm font-semibold text-foreground">{children}</h4>
+          ),
+          h4: ({ children }) => (
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+              {children}
+            </h4>
+          ),
+          blockquote: ({ children }) => (
+            <blockquote className="rounded-xl border border-accent/25 bg-status-ai-bg/45 px-4 py-2.5 text-sm italic text-text-secondary">
+              {children}
+            </blockquote>
+          ),
+          hr: () => <hr className="border-border" />,
           table: ({ children }) => (
-            <div className="overflow-x-auto rounded-lg border" style={{ borderColor: C.border }}>
-              <table className="w-full border-collapse text-[12.5px]">{children}</table>
+            <div className="overflow-x-auto rounded-xl border border-border">
+              <table className="w-full border-collapse text-xs">{children}</table>
             </div>
           ),
-          thead: ({ children }) => <thead style={{ background: C.bgWarm }}>{children}</thead>,
-          th: ({ children }) => <th className="border-b px-3 py-1.5 text-left font-medium" style={{ borderColor: C.border, color: C.primary }}>{children}</th>,
-          td: ({ children }) => <td className="border-t px-3 py-1.5" style={{ borderColor: C.borderLight }}>{children}</td>,
+          thead: ({ children }) => <thead className="bg-muted">{children}</thead>,
+          th: ({ children }) => (
+            <th className="border-b border-border px-3 py-2 text-left font-semibold text-primary">
+              {children}
+            </th>
+          ),
+          td: ({ children }) => (
+            <td className="border-t border-border-light px-3 py-2 text-text-secondary">
+              {children}
+            </td>
+          ),
           pre: ({ children }) => <>{children}</>,
           code: ({ className, children }) => {
             const text = String(children).replace(/\n$/, "");
             const match = /language-(\w+)/.exec(className || "");
             const isBlock = Boolean(match) || text.includes("\n");
             if (!isBlock) {
-              return <code className="rounded px-1.5 py-0.5 font-mono text-[11px]" style={{ background: C.bgWarm, color: C.primary }}>{children}</code>;
+              return (
+                <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-primary">
+                  {children}
+                </code>
+              );
             }
             return <CodeBlock code={text} language={match?.[1]} />;
           },
@@ -196,8 +283,15 @@ function Markdown({ content }: { content: string }) {
   );
 }
 
-/* ─── Thinking block ─── */
-function ThinkingBlock({ text, active, elapsedMs }: { text: string; active: boolean; elapsedMs: number }) {
+function ThinkingBlock({
+  text,
+  active,
+  elapsedMs,
+}: {
+  text: string;
+  active: boolean;
+  elapsedMs: number;
+}) {
   const [open, setOpen] = useState(active);
   const userSetRef = useRef(false);
   const wasActiveRef = useRef(active);
@@ -224,189 +318,236 @@ function ThinkingBlock({ text, active, elapsedMs }: { text: string; active: bool
     }
   }, [text, active, open]);
 
-  const toggle = () => {
-    userSetRef.current = true;
-    setOpen((o) => !o);
-  };
-
   if (!text) return null;
   const seconds = Math.max(1, Math.round(elapsedMs / 1000));
 
   return (
-    <div className="relative pl-[26px]">
-      <div className="absolute bottom-0 left-[7px] top-[18px] w-[1px]" style={{ background: C.border }} />
-      <button type="button" onClick={toggle} className="absolute left-0 top-[1px] flex h-[15px] w-[15px] items-center justify-center transition-transform duration-200 active:scale-90">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="h-3.5 w-3.5" style={{ color: C.accent }}>
-          <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="2" className="opacity-30" />
-          <circle cx="12" cy="12" r="4.5" fill="currentColor" />
-        </svg>
+    <div className="relative pl-6">
+      <div className="absolute bottom-0 left-[7px] top-5 w-px bg-border" aria-hidden="true" />
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          userSetRef.current = true;
+          setOpen((o) => !o);
+        }}
+        className="inline-flex items-center gap-1.5 rounded-lg py-0.5 font-mono text-xs font-medium text-status-ai-fg hover:underline cursor-pointer"
+      >
+        <span
+          className="absolute left-0 top-1.5 flex size-3.5 items-center justify-center rounded-full bg-status-ai-bg text-status-ai-fg"
+          aria-hidden="true"
+        >
+          <span className="size-1.5 rounded-full bg-accent" />
+        </span>
+        <span>{active ? "Analyzing ingredients & skin context" : `Analyzed for ${seconds}s`}</span>
+        <ChevronDown
+          className={cn(
+            "size-3.5 transition-transform duration-200",
+            open && "rotate-180",
+          )}
+          aria-hidden="true"
+        />
+        {active && !open && <MessageLoading className="h-4 w-5 text-accent" />}
       </button>
-      <div className="flex flex-col">
-        <div className="flex items-center gap-1.5">
-          <button onClick={toggle} className="flex items-center gap-1.5 text-left font-mono text-[11px] uppercase tracking-[0.2em] transition-colors duration-200 hover:opacity-70" style={{ color: C.accent }}>
-            <span>{active ? "Thinking" : `Thought for ${seconds}s`}</span>
-            <motion.span animate={{ rotate: open ? 180 : 0 }} transition={{ type: "spring", stiffness: 350, damping: 25 }} className="inline-flex">
-              <ChevronDown size={11} />
-            </motion.span>
-          </button>
-          {active && !open && (
-            <div className="ml-1 flex h-3.5 items-center">
-              <MessageLoading className="h-4 w-5" style={{ color: C.accent }} />
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+            className="overflow-hidden"
+          >
+            <div
+              ref={scrollBoxRef}
+              className="mt-2 max-h-60 overflow-y-auto overscroll-contain rounded-xl border border-border-light bg-muted/40 p-3 text-xs leading-relaxed text-text-secondary"
+            >
+              <Markdown content={text} />
+              {active && (
+                <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-accent" />
+              )}
             </div>
-          )}
-        </div>
-        <AnimatePresence initial={false}>
-          {open && (
-            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }} className="overflow-hidden">
-              <div ref={scrollBoxRef} className="custom-scroll max-h-64 overflow-y-auto overscroll-contain pb-4 pr-4 pt-2.5 font-sans text-[13px] font-light leading-relaxed" style={{ color: C.textMuted }}>
-                <Markdown content={text} />
-                {active && <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse" style={{ background: C.accent }} />}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
-/* ─── Messages ─── */
 function AssistantMessage({
   content,
   reasoning,
   streaming,
   reasoningActive,
   elapsedMs,
+  onCopy,
+  copied,
 }: {
   content: string;
   reasoning: string;
   streaming: boolean;
   reasoningActive: boolean;
   elapsedMs: number;
+  onCopy: () => void;
+  copied: boolean;
 }) {
   const showWeaving = streaming && !content && !reasoningActive;
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 16 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 350, damping: 30 }}
-      className="w-full space-y-4 pr-10"
+      transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+      className="w-full space-y-3"
     >
-      <ThinkingBlock text={reasoning} active={reasoningActive} elapsedMs={elapsedMs} />
+      <ThinkingBlock
+        text={reasoning}
+        active={reasoningActive}
+        elapsedMs={elapsedMs}
+      />
 
-      <div className="relative pl-[26px]">
-        {streaming && <div className="absolute bottom-0 left-[7px] top-[18px] w-[1px]" style={{ background: C.border }} />}
-        <div className="absolute left-0 top-[3px] flex h-[15px] w-[15px] items-center justify-center">
-          <div className="h-1.5 w-1.5 rounded-full" style={{ background: C.primary }} />
+      <div className="relative pl-6">
+        {streaming && (
+          <div className="absolute bottom-0 left-[7px] top-5 w-px bg-border" aria-hidden="true" />
+        )}
+        <div
+          className="absolute left-0 top-1 flex size-3.5 items-center justify-center rounded-full bg-status-ai-bg"
+          aria-hidden="true"
+        >
+          <span className="size-1.5 rounded-full bg-accent" />
         </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.25em]" style={{ color: C.primary }}>Assistant</span>
-          <div className="space-y-3 pr-4 pt-1 text-[14px] leading-relaxed" style={{ color: C.text }}>
-            {showWeaving ? (
-              <div className="flex items-center gap-2 font-mono text-xs italic" style={{ color: C.textMuted }}>
-                <motion.span animate={{ opacity: [0.4, 1, 0.4] }} transition={{ duration: 1.5, repeat: Infinity }}>
-                  Thinking...
-                </motion.span>
-              </div>
-            ) : content ? (
-              <Markdown content={content} />
-            ) : null}
-            {streaming && content && (
-              <motion.span animate={{ opacity: [0, 1, 0] }} transition={{ duration: 0.8, repeat: Infinity }} className="ml-1 inline-block h-3.5 w-1.5" style={{ background: C.primary }} />
-            )}
-          </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs font-semibold uppercase tracking-wider text-status-ai-fg">
+            Lucent AI Advisor
+          </span>
+
+          {!streaming && content && (
+            <button
+              type="button"
+              onClick={onCopy}
+              aria-label={copied ? "Copied reply" : "Copy assistant reply"}
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-text-muted hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+            >
+              {copied ? (
+                <>
+                  <Check className="size-3.5 text-primary" aria-hidden="true" />
+                  <span className="text-primary">Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="size-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Copy</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+
+        <div className="mt-1.5 text-sm leading-relaxed text-foreground">
+          {showWeaving ? (
+            <div className="inline-flex items-center gap-2 text-xs text-text-secondary">
+              <MessageLoading className="h-4 w-5 text-accent" />
+              <span>Preparing personalized skincare guidance…</span>
+            </div>
+          ) : content ? (
+            <Markdown content={content} />
+          ) : null}
+          {streaming && content && (
+            <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse bg-primary" />
+          )}
         </div>
       </div>
     </motion.div>
   );
 }
 
-function UserMessage({ content, images }: { content: string; images?: UploadedImage[] }) {
+function UserMessage({
+  content,
+  images,
+}: {
+  content: string;
+  images?: UploadedImage[];
+}) {
   const [expandedImage, setExpandedImage] = useState<string | null>(null);
 
   return (
     <>
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
+        initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 350, damping: 30 }}
-        className="flex w-full justify-end pl-10"
+        transition={{ duration: 0.25, ease: EASE_OUT_EXPO }}
+        className="flex w-full justify-end pl-6 sm:pl-14"
       >
-        <div className="flex flex-col items-end gap-1.5">
-          <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.25em]" style={{ color: C.textMuted }}>You</span>
+        <div className="flex max-w-full flex-col items-end gap-1.5">
+          <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+            You
+          </span>
+
           {images && images.length > 0 && (
-            <div className="flex gap-2 mb-2">
+            <div className="flex flex-wrap justify-end gap-2">
               {images.map((img, idx) => (
-                <img
+                <button
                   key={idx}
-                  src={img.preview}
-                  alt={`Upload ${idx + 1}`}
-                  className="h-20 w-20 rounded-xl object-cover cursor-pointer transition-all duration-300 hover:scale-105 hover:shadow-lg"
-                  style={{ border: `1px solid ${C.border}` }}
+                  type="button"
                   onClick={() => setExpandedImage(img.preview)}
-                />
+                  aria-label={`View uploaded skin photo ${idx + 1} full size`}
+                  className="overflow-hidden rounded-xl border border-border bg-muted transition-transform hover:scale-[1.02] cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={img.preview}
+                    alt={`Uploaded skin photo ${idx + 1}`}
+                    className="size-20 object-cover"
+                  />
+                </button>
               ))}
             </div>
           )}
-          <div className="max-w-full whitespace-pre-wrap text-right text-[13.5px] font-light leading-relaxed px-4 py-2.5 rounded-2xl" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}>
+
+          <div className="max-w-full whitespace-pre-wrap rounded-2xl bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground">
             {content}
           </div>
         </div>
       </motion.div>
 
-      {/* Image Lightbox Modal */}
-      <AnimatePresence>
+      <Dialog
+        open={Boolean(expandedImage)}
+        onClose={() => setExpandedImage(null)}
+        title="Uploaded Image Preview"
+        maxWidthClass="max-w-2xl"
+      >
         {expandedImage && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm"
-            style={{ background: "rgba(26, 29, 33, 0.8)" }}
-            onClick={() => setExpandedImage(null)}
-          >
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              transition={{ type: "spring", stiffness: 300, damping: 25 }}
-              className="relative max-w-[90vw] max-h-[90vw]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <img
-                src={expandedImage}
-                alt="Expanded upload"
-                className="max-w-full max-h-[85vh] rounded-xl object-contain shadow-2xl"
-              />
-              <button
-                onClick={() => setExpandedImage(null)}
-                className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center rounded-full shadow-xl transition-colors duration-200 glass"
-                style={{ color: C.text }}
-              >
-                <X size={16} />
-              </button>
-            </motion.div>
-          </motion.div>
+          <div className="flex justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={expandedImage}
+              alt="Full size uploaded skin photo"
+              className="max-h-[70dvh] w-auto rounded-xl object-contain"
+            />
+          </div>
         )}
-      </AnimatePresence>
+      </Dialog>
     </>
   );
 }
 
 const SUGGESTIONS = [
-  "What can you help me with?",
-  "Give me a quick skincare routine",
-  "Tell me about ingredient conflicts",
+  "Build a gentle morning and evening routine for sensitive skin",
+  "Check for conflicts between niacinamide, vitamin C, and retinoids",
+  "Recommend hydrating serums for dehydration without clogging pores",
 ];
 
-/* ─── Page ─── */
 export default function ChatPage() {
   const router = useRouter();
+  const { toast } = useToast();
   const { data: session, isPending } = authClient.useSession();
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [liveStatus, setLiveStatus] = useState("");
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [uploadedImages, setUploadedImages] = useState<UploadedImage[]>([]);
@@ -421,8 +562,20 @@ export default function ChatPage() {
   const contentRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const pinnedRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const prompt = url.searchParams.get("prompt")?.trim();
+    if (!prompt) return;
+    url.searchParams.delete("prompt");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    const frame = requestAnimationFrame(() => setInput(prompt.slice(0, 2000)));
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -462,14 +615,27 @@ export default function ChatPage() {
     }
   }, [session, isPending, router]);
 
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSidebarOpen(false);
+        mobileToggleRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    requestAnimationFrame(() => drawerCloseRef.current?.focus());
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen]);
+
   const refreshSessions = useCallback(async () => {
     try {
       const res = await fetch(SESSIONS_API_BASE, { method: "GET" });
       if (!res.ok) return;
       const data = await res.json();
-      setSessions(data.sessions ?? []);
+      setSessions(Array.isArray(data.sessions) ? data.sessions : []);
     } catch {
-      /* ignore transient failures */
+      /* ignore transient fetch failure */
     }
   }, []);
 
@@ -496,18 +662,19 @@ export default function ChatPage() {
         const res = await fetch(`${SESSIONS_API_BASE}/${encodeURIComponent(id)}`, {
           method: "GET",
         });
-        if (!res.ok) throw new Error("failed to load session");
+        if (!res.ok) throw new Error("Failed to load conversation.");
         const data = await res.json();
-        const msgs: Message[] = (data.messages ?? []).map((m: { role: Role; content?: string; reasoning?: string }) => ({
-          role: m.role,
-          content: m.content ?? "",
-          reasoning: m.reasoning ?? "",
-          streaming: false,
-          reasoningActive: false,
-          thinkingStartedAt: null,
-          thinkingEndedAt: null,
-          images: undefined,
-        }));
+        const msgs: Message[] = (data.messages ?? []).map(
+          (m: { role: Role; content?: string; reasoning?: string }) => ({
+            role: m.role,
+            content: m.content ?? "",
+            reasoning: m.reasoning ?? "",
+            streaming: false,
+            reasoningActive: false,
+            thinkingStartedAt: null,
+            thinkingEndedAt: null,
+          }),
+        );
         sessionIdRef.current = id;
         setActiveSessionId(id);
         setMessages(msgs);
@@ -518,72 +685,117 @@ export default function ChatPage() {
           if (el) el.scrollTop = el.scrollHeight;
         });
       } catch {
-        /* ignore */
+        toast({
+          tone: "error",
+          title: "Could not open conversation",
+          description: "Please try again.",
+        });
       } finally {
         setLoadingHistory(false);
       }
     },
-    [busy, activeSessionId]
+    [busy, activeSessionId, toast],
   );
 
   const deleteSession = useCallback(
-    async (id: string, e: React.MouseEvent) => {
-      e.stopPropagation();
+    async (id: string, title: string) => {
       try {
-        await fetch(`${SESSIONS_API_BASE}/${encodeURIComponent(id)}`, {
+        const res = await fetch(`${SESSIONS_API_BASE}/${encodeURIComponent(id)}`, {
           method: "DELETE",
         });
+        if (!res.ok) throw new Error("Delete failed");
+        setSessions((prev) => prev.filter((s) => s.id !== id));
+        if (sessionIdRef.current === id) newChat();
+        toast({ tone: "info", title: `Deleted "${title}"` });
       } catch {
-        /* ignore */
-      }
-      setSessions((prev) => prev.filter((s) => s.id !== id));
-      if (sessionIdRef.current === id) {
-        newChat();
+        toast({
+          tone: "error",
+          title: "Could not delete conversation",
+          description: "Please try again.",
+        });
       }
     },
-    [newChat]
+    [newChat, toast],
   );
 
-  const handleFileSelect = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
+  const handleFileSelect = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files) return;
 
-    const remaining = 3 - uploadedImages.length;
-    const filesToProcess = Array.from(files).slice(0, remaining);
+      const remaining = MAX_UPLOAD_IMAGES - uploadedImages.length;
+      if (remaining <= 0) {
+        toast({
+          tone: "info",
+          title: `Maximum ${MAX_UPLOAD_IMAGES} images allowed per message`,
+        });
+        return;
+      }
 
-    const newImages: UploadedImage[] = [];
+      const selected = Array.from(files);
+      if (selected.length > remaining) {
+        toast({
+          tone: "info",
+          title: `Only ${remaining} more ${remaining === 1 ? "image" : "images"} attached`,
+          description: `Up to ${MAX_UPLOAD_IMAGES} photos can be sent at once.`,
+        });
+      }
 
-    for (const file of filesToProcess) {
-      if (!file.type.startsWith("image/")) continue;
+      const validFiles: File[] = [];
+      for (const file of selected.slice(0, remaining)) {
+        if (!file.type.startsWith("image/")) {
+          toast({
+            tone: "error",
+            title: "Unsupported file type",
+            description: `"${file.name}" is not an image file.`,
+          });
+          continue;
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          toast({
+            tone: "error",
+            title: "Image too large",
+            description: `"${file.name}" exceeds the 5 MB limit.`,
+          });
+          continue;
+        }
+        validFiles.push(file);
+      }
 
-      const base64 = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = reader.result as string;
-          const base64Data = result.split(",")[1];
-          resolve(base64Data);
-        };
-        reader.readAsDataURL(file);
-      });
+      const newImages: UploadedImage[] = [];
+      for (const file of validFiles) {
+        const base64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = String(reader.result ?? "");
+            resolve(result.split(",")[1] ?? "");
+          };
+          reader.readAsDataURL(file);
+        });
 
-      newImages.push({
-        file,
-        preview: URL.createObjectURL(file),
-        base64,
-        mimeType: file.type,
-      });
-    }
+        newImages.push({
+          file,
+          preview: URL.createObjectURL(file),
+          base64,
+          mimeType: file.type,
+        });
+      }
 
-    setUploadedImages((prev) => [...prev, ...newImages]);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }, [uploadedImages.length]);
+      if (newImages.length > 0) {
+        setUploadedImages((prev) => [...prev, ...newImages]);
+      }
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    },
+    [uploadedImages.length, toast],
+  );
 
   const removeImage = useCallback((index: number) => {
     setUploadedImages((prev) => {
-      const newImages = [...prev];
-      URL.revokeObjectURL(newImages[index].preview);
-      newImages.splice(index, 1);
-      return newImages;
+      const next = [...prev];
+      const removed = next[index];
+      if (removed) URL.revokeObjectURL(removed.preview);
+      next.splice(index, 1);
+      return next;
     });
   }, []);
 
@@ -596,12 +808,13 @@ export default function ChatPage() {
       return;
     }
 
-    const imagesToSend = uploadedImages.length > 0
-      ? uploadedImages.map((img) => ({
-          mime_type: img.mimeType,
-          data: img.base64,
-        }))
-      : undefined;
+    const imagesToSend =
+      uploadedImages.length > 0
+        ? uploadedImages.map((img) => ({
+            mime_type: img.mimeType,
+            data: img.base64,
+          }))
+        : undefined;
 
     const blank = {
       reasoning: "",
@@ -610,15 +823,23 @@ export default function ChatPage() {
       thinkingStartedAt: null,
       thinkingEndedAt: null,
     } as const;
+
     const next: Message[] = [
       ...messages,
-      { role: "user", content: text || "(Image upload)", ...blank, images: uploadedImages.length > 0 ? [...uploadedImages] : undefined },
+      {
+        role: "user",
+        content: text || "(Uploaded skin photos)",
+        ...blank,
+        images: uploadedImages.length > 0 ? [...uploadedImages] : undefined,
+      },
       { role: "assistant", content: "", ...blank, streaming: true },
     ];
+
     setMessages(next);
     setInput("");
     setUploadedImages([]);
     setBusy(true);
+    setLiveStatus("Lucent AI Advisor is analyzing your message.");
 
     pinnedRef.current = true;
     setShowScrollBottom(false);
@@ -636,7 +857,7 @@ export default function ChatPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session_id: sessionIdRef.current,
-          message: text || "Please describe these images.",
+          message: text || "Please analyze these skin photos and suggest suitable guidance.",
           images: imagesToSend,
         }),
       });
@@ -646,11 +867,11 @@ export default function ChatPage() {
           const data = await res.json();
           if (data?.error) detail = data.error;
         } catch {
-          /* body was not JSON */
+          /* ignore non-JSON body */
         }
         throw new Error(detail);
       }
-      if (!res.body) throw new Error("No response body");
+      if (!res.body) throw new Error("No response stream available.");
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -659,65 +880,80 @@ export default function ChatPage() {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        buffer += chunk;
+        buffer += decoder.decode(value, { stream: true });
         const { events, rest } = parseSSE(buffer);
         buffer = rest;
 
         for (const ev of events) {
-          if (ev.type === "session") {
+          if (ev.type === "session" && typeof ev.session_id === "string") {
             sessionIdRef.current = ev.session_id;
             setActiveSessionId(ev.session_id);
-          } else if (ev.type === "reasoning") {
+          } else if (ev.type === "reasoning" && typeof ev.text === "string") {
+            const chunkText = ev.text;
             setMessages((prev) =>
-              prev.map((m, i) => {
-                if (i !== idx) return m;
-                return {
-                  ...m,
-                  reasoning: m.reasoning + ev.text,
-                  reasoningActive: true,
-                  thinkingStartedAt: m.thinkingStartedAt ?? Date.now(),
-                };
-              })
+              prev.map((m, i) =>
+                i === idx
+                  ? {
+                      ...m,
+                      reasoning: m.reasoning + chunkText,
+                      reasoningActive: true,
+                      thinkingStartedAt: m.thinkingStartedAt ?? Date.now(),
+                    }
+                  : m,
+              ),
             );
-          } else if (ev.type === "answer") {
+          } else if (ev.type === "answer" && typeof ev.text === "string") {
+            const chunkText = ev.text;
             setMessages((prev) =>
               prev.map((m, i) => {
                 if (i !== idx) return m;
                 const closingThinking = m.reasoningActive;
                 return {
                   ...m,
-                  content: m.content + ev.text,
+                  content: m.content + chunkText,
                   reasoningActive: false,
-                  thinkingEndedAt: closingThinking ? Date.now() : m.thinkingEndedAt,
+                  thinkingEndedAt: closingThinking
+                    ? Date.now()
+                    : m.thinkingEndedAt,
                 };
-              })
+              }),
             );
-          } else if (ev.type === "error") {
-            setMessages((prev) => prev.map((m, i) => (i === idx ? { ...m, content: m.content || `⚠ ${ev.text}` } : m)));
+          } else if (ev.type === "error" && typeof ev.text === "string") {
+            const errText = ev.text;
+            setMessages((prev) =>
+              prev.map((m, i) =>
+                i === idx ? { ...m, content: m.content || errText } : m,
+              ),
+            );
           }
         }
       }
+
+      setLiveStatus("Lucent AI Advisor response complete.");
     } catch (err) {
-      console.error("Chat stream failed:", err);
+      const message =
+        err instanceof Error
+          ? err.message
+          : "The connection was interrupted. Please try again.";
+      setMessages((prev) =>
+        prev.map((m, i) =>
+          i === idx ? { ...m, content: m.content || message } : m,
+        ),
+      );
+      setLiveStatus("AI Advisor response encountered an error.");
+    } finally {
       setMessages((prev) =>
         prev.map((m, i) =>
           i === idx
-            ? { ...m, content: m.content || "⚠ The connection was interrupted. Please try again." }
+            ? {
+                ...m,
+                streaming: false,
+                reasoningActive: false,
+                thinkingEndedAt:
+                  m.thinkingEndedAt ?? (m.thinkingStartedAt ? Date.now() : null),
+              }
             : m,
         ),
-      );
-    } finally {
-      setMessages((prev) =>
-        prev.map((m, i) => {
-          if (i !== idx) return m;
-          return {
-            ...m,
-            streaming: false,
-            reasoningActive: false,
-            thinkingEndedAt: m.thinkingEndedAt ?? (m.thinkingStartedAt ? Date.now() : null),
-          };
-        })
       );
       setBusy(false);
       if (wasNewSession) void refreshSessions();
@@ -727,12 +963,12 @@ export default function ChatPage() {
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      send();
+      void send();
     }
   };
 
   const copyMessage = (i: number, text: string) => {
-    navigator.clipboard.writeText(text);
+    void navigator.clipboard.writeText(text);
     setCopiedIdx(i);
     setTimeout(() => setCopiedIdx(null), 1800);
   };
@@ -744,349 +980,408 @@ export default function ChatPage() {
     setShowScrollBottom(false);
   };
 
-  return (
+  const renderSidebarBody = () => (
+    <>
+      <div className="p-3 border-b border-border-light">
+        <Button type="button" onClick={newChat} className="w-full" size="sm">
+          <Plus className="size-4" aria-hidden="true" />
+          New Consultation
+        </Button>
+      </div>
 
-    <div className="flex h-screen w-full flex-col overflow-hidden" style={{ background: C.bg }}>
+      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+        <p className="px-2 text-xs font-semibold uppercase tracking-wider text-text-muted">
+          Past Consultations
+        </p>
+
+        {sessions.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+            <MessageSquare className="size-5 text-text-muted" aria-hidden="true" />
+            <p className="text-xs text-text-secondary">
+              No saved consultations yet.
+            </p>
+          </div>
+        ) : (
+          <ul className="space-y-1">
+            {sessions.map((s) => {
+              const active = activeSessionId === s.id;
+              return (
+                <li
+                  key={s.id}
+                  className={cn(
+                    "flex items-center gap-1 rounded-xl border transition-colors",
+                    active
+                      ? "border-primary/25 bg-primary/5"
+                      : "border-transparent hover:bg-muted/70",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void selectSession(s.id)}
+                    aria-current={active ? "true" : undefined}
+                    className="min-w-0 flex-1 px-3 py-2.5 text-left cursor-pointer"
+                  >
+                    <span
+                      className={cn(
+                        "block truncate text-xs font-semibold",
+                        active ? "text-primary-deep" : "text-foreground",
+                      )}
+                    >
+                      {s.title}
+                    </span>
+                    {s.preview && (
+                      <span className="mt-0.5 block truncate text-xs text-text-secondary">
+                        {s.preview}
+                      </span>
+                    )}
+                    <span className="mt-1 block text-[11px] text-text-muted">
+                      {formatRelativeTime(s.last_update_time)}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void deleteSession(s.id, s.title)}
+                    aria-label={`Delete consultation ${s.title}`}
+                    className="mr-1.5 flex size-9 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-status-danger-bg hover:text-status-danger-fg transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       <StoreNavbar />
-      <style>{`
-        .custom-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
-        .custom-scroll::-webkit-scrollbar-track { background: transparent; }
-        .custom-scroll::-webkit-scrollbar-thumb { background: ${C.border}; border-radius: 9999px; }
-        .custom-scroll::-webkit-scrollbar-thumb:hover { background: ${C.textMuted}; }
-      `}</style>
+
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveStatus}
+      </div>
 
       {isPending && (
-        <div className="flex h-full flex-1 items-center justify-center">
-          <div className="flex flex-col items-center gap-3 animate-fade-in">
-            <div className="h-8 w-8 animate-spin rounded-full border-2" style={{ borderColor: C.border, borderTopColor: C.primary }} />
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.25em]" style={{ color: C.textMuted }}>Verifying session...</span>
-          </div>
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner label="Verifying your session" size="lg" />
         </div>
       )}
 
       {!isPending && session && (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Session history sidebar */}
-          <aside
-            className={`fixed inset-y-0 left-0 z-40 flex w-[280px] flex-none flex-col transition-transform duration-300 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"} ${historyCollapsed ? "md:hidden" : "md:static md:z-auto md:translate-x-0"}`}
-            style={{ background: C.bgWarm, borderRight: `1px solid ${C.border}` }}
-          >
-            <div className="flex items-center justify-between px-4 py-3" style={{ borderBottom: `1px solid ${C.border}` }}>
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-                  <Leaf size={13} className="text-white" />
-                </div>
-                <span className="text-sm font-medium" style={{ color: C.text }}>Lucent</span>
+          {/* Desktop Session History Sidebar */}
+          {!historyCollapsed && (
+            <aside
+              aria-label="Consultation history"
+              className="hidden md:flex md:w-72 md:shrink-0 md:flex-col border-r border-border bg-card"
+            >
+              <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                <span className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                  History
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setHistoryCollapsed(true)}
+                  aria-label="Collapse consultation history"
+                  className="flex size-8 items-center justify-center rounded-lg text-text-secondary hover:bg-muted cursor-pointer"
+                >
+                  <PanelLeftClose className="size-4" aria-hidden="true" />
+                </button>
               </div>
-              <button onClick={() => setSidebarOpen(false)} className="rounded p-1 transition-colors hover:bg-black/5 md:hidden" style={{ color: C.textMuted }} title="Close">
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="p-3">
-              <button
-                onClick={newChat}
-                className="flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-[13px] font-medium transition-all duration-200 hover:opacity-90"
-                style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}
-              >
-                <Plus size={15} />
-                New chat
-              </button>
-            </div>
-
-            <div className="custom-scroll flex-1 overflow-y-auto px-3 pb-3">
-              <span className="block px-1 pb-2 text-[10px] font-semibold uppercase tracking-widest" style={{ color: C.textMuted }}>
-                Chat history
-              </span>
-              {sessions.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-                  <MessageSquare size={18} style={{ color: C.textMuted }} />
-                  <span className="text-[12px] font-light" style={{ color: C.textMuted }}>No conversations yet</span>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-1">
-                  {sessions.map((s) => (
-                    <div
-                      key={s.id}
-                      onClick={() => selectSession(s.id)}
-                      className="group flex cursor-pointer items-start gap-2 rounded-lg px-3 py-2.5 transition-colors duration-150"
-                      style={{ background: activeSessionId === s.id ? C.primaryGhost : "transparent" }}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium" style={{ color: activeSessionId === s.id ? C.primary : C.text }}>
-                          {s.title}
-                        </div>
-                        {s.preview && (
-                          <div className="mt-0.5 truncate text-[11.5px] font-light" style={{ color: C.textMuted }}>
-                            {s.preview}
-                          </div>
-                        )}
-                        <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-widest" style={{ color: C.textMuted }}>
-                          {formatRelativeTime(s.last_update_time)}
-                        </div>
-                      </div>
-                      <button
-                        onClick={(e) => deleteSession(s.id, e)}
-                        className="mt-0.5 flex-none rounded p-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
-                        style={{ color: C.textMuted }}
-                        title="Delete chat"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </aside>
-
-          {sidebarOpen && (
-            <div className="fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setSidebarOpen(false)} />
+              {renderSidebarBody()}
+            </aside>
           )}
 
-          {/* Main column */}
-          <div className="flex min-w-0 flex-1 flex-col">
-            {/* Header — glass-strong */}
+          {/* Mobile Drawer — mounted only when open so closed controls cannot steal focus */}
+          {sidebarOpen && (
             <div
-              className="flex items-center justify-between px-4 py-3 backdrop-blur-xl sm:px-6 sm:py-[18px]"
-              style={{
-                borderBottom: `1px solid ${C.border}`,
-                background: "rgba(250, 251, 252, 0.85)",
-                boxShadow: `0 1px 3px rgba(45, 90, 61, 0.04), inset 0 1px 0 rgba(255,255,255,0.6)`,
-              }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Consultation history"
+              className="fixed inset-0 z-50 flex md:hidden animate-fade-in"
             >
-              <div className="flex items-center gap-3">
+              <div
+                className="fixed inset-0 bg-foreground/45 backdrop-blur-xs"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  mobileToggleRef.current?.focus();
+                }}
+                aria-hidden="true"
+              />
+              <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-border bg-card shadow-2xl">
+                <div className="flex items-center justify-between border-b border-border px-4 py-3">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                    Consultations
+                  </span>
+                  <button
+                    ref={drawerCloseRef}
+                    type="button"
+                    onClick={() => {
+                      setSidebarOpen(false);
+                      mobileToggleRef.current?.focus();
+                    }}
+                    aria-label="Close consultation history"
+                    className="flex size-9 items-center justify-center rounded-lg text-text-secondary hover:bg-muted cursor-pointer"
+                  >
+                    <X className="size-4" aria-hidden="true" />
+                  </button>
+                </div>
+                {renderSidebarBody()}
+              </div>
+            </div>
+          )}
+
+          {/* Main Consultation Column */}
+          <main id="main-content" className="flex min-w-0 flex-1 flex-col">
+            <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-3 sm:px-6">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {historyCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryCollapsed(false)}
+                    aria-label="Show consultation history"
+                    className="hidden md:flex size-9 items-center justify-center rounded-xl border border-border bg-background text-text-secondary hover:text-foreground cursor-pointer"
+                  >
+                    <PanelLeftOpen className="size-4" aria-hidden="true" />
+                  </button>
+                )}
+
                 <button
-                  onClick={() => setHistoryCollapsed((c) => !c)}
-                  className="hidden h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 md:flex"
-                  style={{ color: C.textSecondary }}
-                  title={historyCollapsed ? "Show chat history" : "Hide chat history"}
-                >
-                  {historyCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-                </button>
-                <button
+                  ref={mobileToggleRef}
+                  type="button"
                   onClick={() => setSidebarOpen(true)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 md:hidden"
-                  style={{ color: C.textSecondary }}
-                  title="Chat history"
+                  aria-label="Open consultation history"
+                  aria-expanded={sidebarOpen}
+                  className="flex size-10 items-center justify-center rounded-xl border border-border bg-background text-text-secondary hover:text-foreground md:hidden cursor-pointer"
                 >
-                  <Menu size={16} />
+                  <Menu className="size-4" aria-hidden="true" />
                 </button>
-                <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-                  <Leaf size={14} className="text-white" />
-                </div>
-                <div>
-                  <span className="text-sm font-medium" style={{ color: C.text }}>AI Skincare Advisor</span>
-                  <span className="text-[10px] font-semibold block" style={{ color: C.textMuted }}>Ask me anything about skincare</span>
+
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-status-ai-bg text-status-ai-fg">
+                  <ConsultIcon className="size-4" aria-hidden="true" />
+                </span>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
+                      AI Skincare Consult
+                    </h1>
+                    <Badge variant="ai" className="hidden sm:inline-flex">
+                      Guided
+                    </Badge>
+                  </div>
+                  <p className="truncate text-xs text-text-secondary">
+                    Ingredient compatibility, routine planning, and skin photo Q&amp;A
+                  </p>
                 </div>
               </div>
-            </div>
 
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            {/* Chat area — subtle ambient background */}
-            <div
-              ref={scrollRef}
-              className="custom-scroll flex-1 overflow-y-auto overscroll-contain"
-              style={{
-                background: `radial-gradient(ellipse 80% 60% at 50% 0%, ${C.primaryGhost}, transparent), ${C.bg}`,
-              }}
-            >
-              <div ref={contentRef} className="mx-auto max-w-3xl space-y-8 px-4 py-6 sm:px-6">
-                {loadingHistory && (
-                  <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
-                    <div className="h-6 w-6 animate-spin rounded-full border-2" style={{ borderColor: C.border, borderTopColor: C.primary }} />
-                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.25em]" style={{ color: C.textMuted }}>Loading conversation...</span>
-                  </div>
-                )}
-
-                {!loadingHistory && messages.length === 0 && (
-                  <div className="flex flex-col items-center justify-center px-4 py-24 text-center">
-                    <motion.div
-                      initial={{ scale: 0.95, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl"
-                      style={{ background: C.primaryGhost, border: `1px solid ${C.primaryGlow}` }}
-                    >
-                      <Sparkles size={24} style={{ color: C.primary }} />
-                    </motion.div>
-                    <h3 className="mt-2 text-base font-medium" style={{ color: C.text }}>Start a conversation</h3>
-                    <p className="mt-2 max-w-[280px] px-2 text-[13px] font-semibold leading-relaxed" style={{ color: C.textMuted }}>
-                      Ask a question or pick a suggestion below to get started.
-                    </p>
-
-                    <div className="mt-10 flex w-full max-w-[360px] flex-col gap-3">
-                      <span className="mb-1 pb-2 text-left text-[10px] font-semibold uppercase tracking-widest" style={{ color: C.textMuted }}>
-                        Suggested questions
-                      </span>
-                      {SUGGESTIONS.map((s, idx) => (
-                        <motion.button
-                          key={s}
-                          initial={{ opacity: 0, y: 12 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: idx * 0.08 }}
-                          whileHover={{ x: 2 }}
-                          onClick={() => {
-                            setInput(s);
-                            textareaRef.current?.focus();
-                          }}
-                          className="group flex items-center justify-between py-2.5 text-left text-[13px] font-light transition-all duration-200"
-                          style={{ color: C.textSecondary }}
-                        >
-                          <span className="line-clamp-1">{s}</span>
-                          <span className="translate-x-[-4px] text-xs opacity-0 transition-all duration-300 group-hover:translate-x-0 group-hover:opacity-100" style={{ color: C.primary }}>↗</span>
-                        </motion.button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!loadingHistory && (
-                  <AnimatePresence initial={false}>
-                    {messages.map((m, i) =>
-                      m.role === "user" ? (
-                        <UserMessage key={i} content={m.content} images={m.images} />
-                      ) : (
-                        <div key={i} className="group/msg relative">
-                          <AssistantMessage
-                            content={m.content}
-                            reasoning={m.reasoning}
-                            streaming={m.streaming}
-                            reasoningActive={m.reasoningActive}
-                            elapsedMs={m.thinkingStartedAt ? (m.thinkingEndedAt ?? Date.now()) - m.thinkingStartedAt : 0}
-                          />
-                          {!m.streaming && m.content && (
-                            <button
-                              onClick={() => copyMessage(i, m.content)}
-                              className="absolute right-0 top-0 rounded p-1.5 opacity-0 transition-opacity duration-200 hover:opacity-100 group-hover/msg:opacity-100"
-                              style={{ color: C.textMuted }}
-                              title="Copy reply"
-                            >
-                              {copiedIdx === i ? <Check size={12} style={{ color: C.primary }} /> : <Copy size={12} />}
-                            </button>
-                          )}
-                        </div>
-                      )
-                    )}
-                  </AnimatePresence>
-                )}
-              </div>
-            </div>
-
-            <AnimatePresence>
-              {showScrollBottom && (
-                <motion.button
-                  initial={{ opacity: 0, y: 10, scale: 0.9 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 10, scale: 0.9 }}
-                  onClick={jumpToBottom}
-                  className="absolute bottom-5 right-4 z-30 flex h-8 w-8 items-center justify-center rounded-full shadow-lg glass backdrop-blur-md transition-all duration-300 sm:right-6"
-                  style={{ color: C.text }}
-                >
-                  <ArrowDown size={13} />
-                </motion.button>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* Image preview area */}
-          <AnimatePresence>
-            {uploadedImages.length > 0 && (
-              <motion.div
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                className="px-4 py-3 sm:px-6"
-                style={{ borderTop: `1px solid ${C.border}`, background: C.bgWarm }}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={newChat}
+                className="shrink-0"
               >
-                <div className="mx-auto flex max-w-3xl gap-3">
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">New consult</span>
+              </Button>
+            </div>
+
+            {/* Scrollable Messages Area */}
+            <div className="relative flex min-h-0 flex-1 flex-col">
+              <div
+                ref={scrollRef}
+                aria-busy={busy || loadingHistory}
+                className="flex-1 overflow-y-auto overscroll-contain bg-background"
+              >
+                <div
+                  ref={contentRef}
+                  className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6 sm:py-8"
+                >
+                  {loadingHistory ? (
+                    <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
+                      <Spinner label="Loading conversation" size="md" />
+                      <span className="text-xs font-medium text-text-secondary">
+                        Loading consultation…
+                      </span>
+                    </div>
+                  ) : messages.length === 0 ? (
+                    <div className="mx-auto max-w-lg py-10 text-center sm:py-16">
+                      <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-status-ai-bg text-status-ai-fg">
+                        <ConsultIcon className="size-6" aria-hidden="true" />
+                      </div>
+                      <h2 className="font-editorial text-3xl font-semibold tracking-tight text-foreground">
+                        How can I help your skin today?
+                      </h2>
+                      <p className="mt-2 text-sm text-text-secondary leading-relaxed">
+                        Ask about active ingredient layering, upload up to 3 clear
+                        skin photos, or explore tailored formulations. For
+                        persistent medical concerns, consult a dermatologist.
+                      </p>
+
+                      <div className="mt-8 space-y-2.5 text-left">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+                          Try asking
+                        </p>
+                        {SUGGESTIONS.map((suggestion) => (
+                          <button
+                            key={suggestion}
+                            type="button"
+                            onClick={() => {
+                              setInput(suggestion);
+                              textareaRef.current?.focus();
+                            }}
+                            className="flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-muted/50 cursor-pointer sm:text-sm"
+                          >
+                            <span>{suggestion}</span>
+                            <span className="text-primary" aria-hidden="true">
+                              →
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    messages.map((m, i) =>
+                      m.role === "user" ? (
+                        <UserMessage
+                          key={i}
+                          content={m.content}
+                          images={m.images}
+                        />
+                      ) : (
+                        <AssistantMessage
+                          key={i}
+                          content={m.content}
+                          reasoning={m.reasoning}
+                          streaming={m.streaming}
+                          reasoningActive={m.reasoningActive}
+                          elapsedMs={
+                            m.thinkingStartedAt
+                              ? (m.thinkingEndedAt ?? Date.now()) -
+                                m.thinkingStartedAt
+                              : 0
+                          }
+                          copied={copiedIdx === i}
+                          onCopy={() => copyMessage(i, m.content)}
+                        />
+                      ),
+                    )
+                  )}
+                </div>
+              </div>
+
+              {showScrollBottom && (
+                <button
+                  type="button"
+                  onClick={jumpToBottom}
+                  aria-label="Scroll to latest message"
+                  className="absolute bottom-4 right-4 z-20 flex size-10 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-md hover:bg-muted cursor-pointer sm:right-6"
+                >
+                  <ArrowDown className="size-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {/* Uploaded Images Staging Bar */}
+            {uploadedImages.length > 0 && (
+              <div className="border-t border-border bg-muted/60 px-4 py-3 sm:px-6">
+                <div className="mx-auto flex max-w-3xl flex-wrap gap-3">
                   {uploadedImages.map((img, idx) => (
-                    <div key={idx} className="relative group">
+                    <div key={idx} className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={img.preview}
-                        alt={`Upload ${idx + 1}`}
-                        className="h-20 w-20 rounded-xl object-cover"
-                        style={{ border: `1px solid ${C.border}` }}
+                        alt={`Attached image ${idx + 1}`}
+                        className="size-16 rounded-xl border border-border object-cover sm:size-20"
                       />
                       <button
+                        type="button"
                         onClick={() => removeImage(idx)}
-                        className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-200 glass"
-                        style={{ color: C.textMuted }}
+                        aria-label={`Remove attached image ${idx + 1}`}
+                        className="absolute -right-2 -top-2 flex size-6 items-center justify-center rounded-full bg-foreground text-white shadow hover:opacity-90 cursor-pointer"
                       >
-                        <X size={10} />
+                        <X className="size-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   ))}
                 </div>
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
 
-          {/* Input area — refined glass */}
-          <div
-            className="px-4 py-4 sm:px-6 sm:py-[22px]"
-            style={{
-              borderTop: `1px solid ${C.border}`,
-              background: "rgba(255, 255, 255, 0.92)",
-              backdropFilter: "blur(12px)",
-              boxShadow: `inset 0 1px 0 rgba(255,255,255,0.5)`,
-            }}
-          >
-            <div className="mx-auto flex max-w-3xl items-end gap-3 pb-2.5 transition-all" style={{ borderBottom: `1px solid ${C.borderLight}` }}>
-              {/* Image upload button */}
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={busy || uploadedImages.length >= 3}
-                className="flex h-[34px] w-[34px] flex-none items-center justify-center rounded-full transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-20 hover:bg-[rgba(45,90,61,0.06)]"
-                style={{ border: `1px solid ${C.border}`, color: C.textMuted }}
-                title="Upload image (max 3)"
-              >
-                <ImagePlus size={14} />
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleFileSelect}
-                className="hidden"
-              />
+            {/* Composer */}
+            <div className="border-t border-border bg-card px-4 py-3 sm:px-6 sm:py-4">
+              <div className="mx-auto max-w-3xl space-y-2">
+                <div className="flex items-end gap-2 rounded-2xl border border-border bg-background p-2 transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={busy || uploadedImages.length >= MAX_UPLOAD_IMAGES}
+                    aria-label="Attach skin photo (max 3 images, 5 MB each)"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-xl text-text-secondary hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                  >
+                    <ImagePlus className="size-4.5" aria-hidden="true" />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    aria-label="Select images to attach"
+                    onChange={(e) => void handleFileSelect(e)}
+                    className="hidden"
+                  />
 
-              <textarea
-                ref={textareaRef}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={onKeyDown}
-                rows={1}
-                aria-label="Message the skin advisor"
-                placeholder={busy ? "Thinking..." : uploadedImages.length > 0 ? "Add a message about the images..." : "Type your message..."}
-                disabled={busy}
-                className="max-h-[160px] min-h-[34px] flex-1 resize-none bg-transparent py-1.5 text-[13.5px] font-light leading-relaxed focus:outline-none disabled:opacity-50"
-                style={{ color: C.text }}
-              />
-              <button
-                onClick={send}
-                disabled={busy || (!input.trim() && uploadedImages.length === 0)}
-                className="flex h-[34px] w-[34px] flex-none items-center justify-center rounded-full shadow-sm transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-20 magnetic-btn"
-                style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}
-                title="Send"
-              >
-                <motion.span
-                  animate={busy ? { rotate: 360 } : { rotate: 0 }}
-                  transition={busy ? { duration: 1.2, repeat: Infinity, ease: "linear" } : { duration: 0.25 }}
-                  className="flex items-center justify-center"
-                >
-                  {busy ? <span className="block h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white" /> : <Send size={11} className="ml-0.5" />}
-                </motion.span>
-              </button>
+                  <textarea
+                    ref={textareaRef}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={onKeyDown}
+                    rows={1}
+                    aria-label="Message the AI skincare advisor"
+                    placeholder={
+                      busy
+                        ? "Advisor is responding…"
+                        : uploadedImages.length > 0
+                          ? "Describe what you want checked in these photos…"
+                          : "Ask about ingredients, routines, or concerns…"
+                    }
+                    disabled={busy}
+                    className="max-h-[160px] min-h-10 flex-1 resize-none bg-transparent py-2 text-sm leading-relaxed text-foreground placeholder:text-text-muted focus:outline-none disabled:opacity-55"
+                  />
+
+                  <Button
+                    type="button"
+                    size="icon"
+                    loading={busy}
+                    disabled={
+                      busy || (!input.trim() && uploadedImages.length === 0)
+                    }
+                    onClick={() => void send()}
+                    aria-label="Send message"
+                    className="size-10 shrink-0 rounded-xl"
+                  >
+                    {!busy && <Send className="size-4" aria-hidden="true" />}
+                  </Button>
+                </div>
+
+                <div className="flex items-center justify-between px-1 text-xs text-text-muted">
+                  <span>
+                    {uploadedImages.length > 0
+                      ? `${uploadedImages.length}/${MAX_UPLOAD_IMAGES} photos attached`
+                      : "Enter to send · Shift+Enter for new line"}
+                  </span>
+                  <span className="font-medium text-status-ai-fg">
+                    {busy ? "Streaming…" : "Ready"}
+                  </span>
+                </div>
+              </div>
             </div>
-            <div className="mx-auto mt-3 flex max-w-3xl justify-between px-1">
-              <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.2em]" style={{ color: C.textMuted }}>
-                {uploadedImages.length > 0 ? `${uploadedImages.length}/3 images attached` : "Shift+Enter for new line"}
-              </span>
-              <span className="font-mono text-[9px] font-semibold uppercase tracking-[0.2em]" style={{ color: C.primary }}>{busy ? "Thinking" : "Ready"}</span>
-            </div>
-          </div>
-          </div>
+          </main>
         </div>
       )}
     </div>

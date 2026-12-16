@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import { AdminSidebar } from "@/components/admin-sidebar";
-import { getSession, getUserRole } from "@/lib/session";
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import Link from "next/link";
+import { AdminShell } from "@/components/admin-sidebar";
+import { getSession, getUserRole } from "@/lib/session";
+import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
@@ -21,22 +22,20 @@ export default async function AdminLayout({
 
   if (getUserRole(session.user) !== "admin") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FAFBFC] p-6 text-center">
-        <div className="max-w-md p-8 bg-white border border-gray-200 rounded-2xl shadow-sm space-y-4">
-          <div className="w-12 h-12 bg-red-50 text-red-600 rounded-xl flex items-center justify-center mx-auto text-xl font-bold">
+      <div className="flex min-h-screen items-center justify-center bg-background p-6 text-center">
+        <div className="max-w-md space-y-4 rounded-2xl border border-border bg-card p-8">
+          <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-status-danger-bg text-lg font-bold text-status-danger-fg">
             403
           </div>
-          <h2 className="text-xl font-bold text-gray-900">Access Restricted</h2>
-          <p className="text-sm text-gray-600">
-            You are signed in as <span className="font-semibold">{session.user.email}</span>, but your account does not have administrator privileges.
+          <h1 className="text-xl font-bold text-foreground">Access Restricted</h1>
+          <p className="text-sm text-text-secondary">
+            You are signed in as <span className="font-semibold text-foreground">{session.user.email}</span>,
+            but your account does not have administrator privileges.
           </p>
-          <div className="pt-2 flex justify-center gap-3">
-            <Link
-              href="/"
-              className="px-4 py-2 bg-emerald-800 text-white rounded-xl text-sm font-semibold hover:bg-emerald-900 transition"
-            >
+          <div className="pt-2 flex justify-center">
+            <Button href="/" variant="default">
               Back to Home
-            </Link>
+            </Button>
           </div>
         </div>
       </div>
@@ -44,11 +43,8 @@ export default async function AdminLayout({
   }
 
   return (
-    <div className="flex min-h-screen" style={{ background: "#FAFBFC" }}>
-      <AdminSidebar />
-      <main className="flex-1 overflow-y-auto">
-        <div className="max-w-7xl mx-auto">{children}</div>
-      </main>
-    </div>
+    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+      <AdminShell>{children}</AdminShell>
+    </Suspense>
   );
 }

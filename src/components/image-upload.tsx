@@ -1,21 +1,8 @@
 "use client";
 
-import { useState, useRef } from "react";
-import { Upload, X, Image as ImageIcon, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-
-const C = {
-  primary: "#4a6741",
-  primaryLight: "#6b8c62",
-  primaryGhost: "rgba(74, 103, 65, 0.08)",
-  bg: "#faf8f5",
-  bgCard: "#ffffff",
-  text: "#2d2a26",
-  textLight: "#6b6560",
-  textMuted: "#9c9590",
-  border: "#e8e4df",
-  borderLight: "#f0ece7",
-};
+import { useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Loader2, Upload, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 interface ImageUploadProps {
   value: string[];
@@ -23,7 +10,11 @@ interface ImageUploadProps {
   maxFiles?: number;
 }
 
-export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadProps) {
+export function ImageUpload({
+  value = [],
+  onChange,
+  maxFiles = 5,
+}: ImageUploadProps) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -34,7 +25,7 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
     setError("");
 
     if (value.length + files.length > maxFiles) {
-      setError(`Maximum ${maxFiles} images allowed`);
+      setError(`Maximum ${maxFiles} images allowed.`);
       return;
     }
 
@@ -51,15 +42,14 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
         credentials: "include",
       });
 
-      const data = await res.json();
-
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to upload");
+        throw new Error(data.error || "Failed to upload images.");
       }
 
-      onChange([...value, ...data.urls]);
-    } catch (err: any) {
-      setError(err.message || "Upload failed");
+      onChange([...value, ...(Array.isArray(data.urls) ? data.urls : [])]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setUploading(false);
     }
@@ -67,6 +57,14 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
 
   const handleRemove = (urlToRemove: string) => {
     onChange(value.filter((url) => url !== urlToRemove));
+  };
+
+  const moveImage = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= value.length) return;
+    const updated = [...value];
+    const [moved] = updated.splice(fromIdx, 1);
+    updated.splice(toIdx, 0, moved);
+    onChange(updated);
   };
 
   const handleDragStart = (e: React.DragEvent, idx: number) => {
@@ -77,55 +75,74 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
   const handleDragOver = (e: React.DragEvent, idx: number) => {
     e.preventDefault();
     if (dragIdx === null || dragIdx === idx) return;
-    const updated = [...value];
-    const [dragged] = updated.splice(dragIdx, 1);
-    updated.splice(idx, 0, dragged);
-    onChange(updated);
+    moveImage(dragIdx, idx);
     setDragIdx(idx);
-  };
-
-  const handleDragEnd = () => {
-    setDragIdx(null);
   };
 
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
         {value.map((url, idx) => (
           <div
             key={url}
             draggable
             onDragStart={(e) => handleDragStart(e, idx)}
             onDragOver={(e) => handleDragOver(e, idx)}
-            onDragEnd={handleDragEnd}
-            className={`relative group aspect-square rounded-xl overflow-hidden border transition-all duration-200 ${
-              dragIdx === idx ? "opacity-50 scale-95" : ""
-            }`}
-            style={{
-              borderColor: dragIdx === idx ? C.primary : C.border,
-              background: C.bg,
-              backdropFilter: "blur(8px)",
-              boxShadow: dragIdx === idx ? `0 0 0 2px ${C.primaryGhost}` : "none",
-            }}
+            onDragEnd={() => setDragIdx(null)}
+            className={cn(
+              "relative aspect-square overflow-hidden rounded-xl border bg-muted transition-all",
+              dragIdx === idx
+                ? "scale-95 border-primary opacity-60 ring-2 ring-primary/20"
+                : "border-border",
+            )}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={url}
               alt={`Product preview ${idx + 1}`}
-              className="w-full h-full object-cover"
+              className="h-full w-full object-cover"
             />
             <button
               type="button"
               onClick={() => handleRemove(url)}
-              className="absolute top-1.5 right-1.5 p-1 rounded-full bg-[rgba(45,42,38,0.8)] text-white opacity-0 group-hover:opacity-100 transition-all duration-200 hover:bg-[rgba(45,42,38,0.95)] hover:scale-110"
+              aria-label={`Remove image ${idx + 1}`}
+              className="absolute right-1.5 top-1.5 flex size-7 items-center justify-center rounded-full bg-foreground/80 text-white transition-colors hover:bg-foreground cursor-pointer"
             >
-              <X size={14} />
+              <X className="size-3.5" aria-hidden="true" />
             </button>
-            {idx === 0 && (
-              <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-[rgba(45,42,38,0.85)] text-[10px] font-medium text-white backdrop-blur-sm">
-                Main
-              </span>
-            )}
+
+            <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1">
+              {idx === 0 ? (
+                <span className="rounded-md bg-foreground/85 px-1.5 py-0.5 text-[11px] font-semibold text-white">
+                  Main
+                </span>
+              ) : (
+                <span />
+              )}
+
+              {value.length > 1 && (
+                <div className="flex items-center gap-0.5 rounded-md bg-foreground/75 p-0.5 text-white">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => moveImage(idx, idx - 1)}
+                    aria-label={`Move image ${idx + 1} earlier`}
+                    className="flex size-6 items-center justify-center rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+                  >
+                    <ChevronLeft className="size-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === value.length - 1}
+                    onClick={() => moveImage(idx, idx + 1)}
+                    aria-label={`Move image ${idx + 1} later`}
+                    className="flex size-6 items-center justify-center rounded hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+                  >
+                    <ChevronRight className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         ))}
 
@@ -134,28 +151,17 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
             type="button"
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="aspect-square rounded-xl border border-dashed flex flex-col items-center justify-center p-3 transition-all duration-200 cursor-pointer"
-            style={{
-              borderColor: C.border,
-              background: C.primaryGhost,
-              color: C.primary,
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = C.primaryLight;
-              e.currentTarget.style.background = "rgba(74, 103, 65, 0.12)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = C.border;
-              e.currentTarget.style.background = C.primaryGhost;
-            }}
+            className="flex aspect-square flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-muted/50 p-3 text-primary transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-60 cursor-pointer"
           >
             {uploading ? (
-              <Loader2 className="w-6 h-6 animate-spin" style={{ color: C.primary }} />
+              <Loader2 className="size-6 animate-spin" aria-hidden="true" />
             ) : (
               <>
-                <Upload className="w-5 h-5 mb-1" style={{ color: C.primary }} />
-                <span className="text-xs font-medium">Upload</span>
-                <span className="text-[10px]" style={{ color: C.textMuted }}>Max {maxFiles}</span>
+                <Upload className="size-5" aria-hidden="true" />
+                <span className="text-xs font-semibold">Upload</span>
+                <span className="text-[11px] text-text-muted">
+                  Up to {maxFiles}
+                </span>
               </>
             )}
           </button>
@@ -167,15 +173,24 @@ export function ImageUpload({ value = [], onChange, maxFiles = 5 }: ImageUploadP
         type="file"
         multiple
         accept="image/*"
+        aria-label="Upload product images"
         className="hidden"
         onChange={(e) => {
           if (e.target.files) {
-            handleUpload(e.target.files);
+            void handleUpload(e.target.files);
           }
+          e.target.value = "";
         }}
       />
 
-      {error && <p className="text-xs font-medium" style={{ color: "#8b3a3a" }}>{error}</p>}
+      {error && (
+        <p
+          role="alert"
+          className="text-xs font-medium text-status-danger-fg"
+        >
+          {error}
+        </p>
+      )}
     </div>
   );
 }

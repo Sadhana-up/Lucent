@@ -2,37 +2,35 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Check, Store } from "lucide-react";
 import { ImageUpload } from "@/components/image-upload";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Store, CheckCircle2, Loader2 } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
-import { getPhoneValidationError } from "@/lib/utils";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, Input, Textarea } from "@/components/ui/field";
+import { Breadcrumb, Skeleton } from "@/components/ui/states";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { useToast } from "@/components/ui/toast";
+import { cn, getPhoneValidationError } from "@/lib/utils";
 
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryDark: "#1E3D2A",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  accent: "#7C6BEA",
-  accentGhost: "rgba(124, 107, 234, 0.08)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
+const SPECIALTIES = [
+  "Cleansers & Balms",
+  "Active Serums & Ampoules",
+  "Barrier Moisturizers",
+  "SPF & Sun Protection",
+  "Herbal & Botanical Extracts",
+  "Acne Treatments",
+  "Face Oils & Elixirs",
+  "Eye & Lip Care",
+] as const;
 
 export default function SellerProfilePage() {
   const router = useRouter();
-  const { data: session } = authClient.useSession();
+  const { toast } = useToast();
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState("");
+  const [isVerified, setIsVerified] = useState(false);
+  const [hasProfile, setHasProfile] = useState(false);
   const [error, setError] = useState("");
 
   const [form, setForm] = useState({
@@ -47,10 +45,12 @@ export default function SellerProfilePage() {
   useEffect(() => {
     async function loadProfile() {
       try {
-        const res = await fetch("/api/seller/profile");
+        const res = await fetch("/api/seller/profile", { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
-          if (data) {
+          if (data && data.id) {
+            setHasProfile(true);
+            setIsVerified(Boolean(data.isVerified));
             setForm({
               storeName: data.storeName || "",
               bio: data.bio || "",
@@ -61,26 +61,45 @@ export default function SellerProfilePage() {
             });
           }
         }
-      } catch (err) {
-        console.error("Failed to load seller profile:", err);
+      } catch {
+        setError("Could not load your store profile.");
       } finally {
         setLoading(false);
       }
     }
-    loadProfile();
+    void loadProfile();
   }, []);
+
+  const toggleSpecialty = (spec: string) => {
+    const currentBio = form.bio || "";
+    const tag = `[Specialty: ${spec}]`;
+    if (currentBio.includes(spec)) {
+      setForm((f) => ({
+        ...f,
+        bio: currentBio
+          .replace(tag, "")
+          .replace(`Specialty: ${spec}`, "")
+          .replace(/\s{2,}/g, " ")
+          .trim(),
+      }));
+    } else {
+      setForm((f) => ({
+        ...f,
+        bio: `${currentBio} ${tag}`.trim(),
+      }));
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    setSuccess("");
 
-    if (!form.storeName) {
+    if (!form.storeName.trim()) {
       setError("Store name is required.");
       return;
     }
 
-    if (form.phone) {
+    if (form.phone.trim()) {
       const phoneError = getPhoneValidationError(form.phone);
       if (phoneError) {
         setError(phoneError);
@@ -89,7 +108,6 @@ export default function SellerProfilePage() {
     }
 
     setSaving(true);
-
     try {
       const res = await fetch("/api/seller/profile", {
         method: "POST",
@@ -97,18 +115,24 @@ export default function SellerProfilePage() {
         body: JSON.stringify(form),
       });
 
-      const data = await res.json();
-
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to save profile");
+        throw new Error(data.error || "Failed to save store profile.");
       }
 
-      setSuccess("Store profile saved successfully! Redirecting to dashboard...");
-      setTimeout(() => {
-        router.push("/seller/dashboard");
-      }, 1000);
-    } catch (err: any) {
-      setError(err.message || "Failed to save profile");
+      toast({
+        tone: "success",
+        title: "Store profile saved",
+        description: hasProfile
+          ? "Your storefront details are updated."
+          : "Application submitted for admin verification.",
+      });
+      router.push("/seller/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to save store profile.",
+      );
     } finally {
       setSaving(false);
     }
@@ -116,257 +140,206 @@ export default function SellerProfilePage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: C.bg }}>
-        <div className="w-10 h-10 border-4 rounded-full animate-spin" style={{ borderColor: C.border, borderTopColor: C.primary }} />
+      <div className="mx-auto max-w-3xl space-y-6">
+        <Skeleton className="h-9 w-64" />
+        <Skeleton className="h-72 w-full rounded-2xl" />
+        <Skeleton className="h-44 w-full rounded-2xl" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen pb-20" style={{ background: C.bg, color: C.text }}>
-      <div className="relative overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
-          <div className="ambient-spot ambient-spot-primary w-[500px] h-[500px] -top-40 -right-40" />
-          <div className="ambient-spot ambient-spot-accent w-[400px] h-[400px] bottom-20 -left-40" />
+    <div className="mx-auto max-w-3xl space-y-6 pb-12">
+      <div>
+        <Breadcrumb
+          items={[
+            { label: "Dashboard", href: "/seller/dashboard" },
+            { label: "Store Settings" },
+          ]}
+          className="mb-3"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+              Store Settings &amp; Profile
+            </h1>
+            <p className="mt-1 text-sm text-text-secondary">
+              Manage how your apothecary appears to buyers across the Lucent
+              marketplace.
+            </p>
+          </div>
+          {hasProfile && (
+            <StatusBadge
+              domain="verification"
+              status={isVerified ? "VERIFIED" : "PENDING"}
+            />
+          )}
         </div>
-
-        <header className="sticky top-0 z-40 backdrop-blur-md" style={{ borderBottom: `1px solid ${C.border}`, background: "rgba(250, 251, 252, 0.92)" }}>
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center">
-            <span className="font-semibold text-lg" style={{ color: C.text }}>Store Settings</span>
-          </div>
-        </header>
-
-        <main className="relative max-w-3xl mx-auto px-4 sm:px-6 pt-8 space-y-6">
-          <div className="animate-fade-in-up opacity-0 stagger-1">
-            <div className="mb-6">
-              <h1 className="text-2xl font-semibold tracking-tight" style={{ color: C.text }}>Store Settings & Profile</h1>
-              <p className="text-sm mt-1" style={{ color: C.textMuted }}>
-                Customize how your skincare brand appears to buyers in the Lucent marketplace.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="animate-fade-in-up opacity-0 stagger-2">
-              <Card
-                className="p-6 space-y-5 rounded-2xl"
-                style={{
-                  background: "rgba(255,255,255,0.72)",
-                  backdropFilter: "blur(16px) saturate(180%)",
-                  WebkitBackdropFilter: "blur(16px) saturate(180%)",
-                  border: `1px solid ${C.borderLight}`,
-                  boxShadow: "0 1px 3px rgba(0,0,0,0.04), 0 4px 24px rgba(0,0,0,0.02)",
-                }}
-              >
-                <h2 className="text-lg font-semibold border-b pb-3 flex items-center gap-2" style={{ color: C.text, borderColor: C.borderLight }}>
-                  <Store className="w-5 h-5" style={{ color: C.primary }} /> Store Details
-                </h2>
-
-                <div className="space-y-4">
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                      Store Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={form.storeName}
-                      onChange={(e) => setForm({ ...form, storeName: e.target.value })}
-                      placeholder="e.g. Pure Botanicals Skincare"
-                      className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                      style={{ border: `1px solid ${C.border}`, background: "rgba(255,255,255,0.72)", backdropFilter: "blur(8px)", color: C.text }}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                      Store Bio / Description
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={form.bio}
-                      onChange={(e) => setForm({ ...form, bio: e.target.value })}
-                      placeholder="Tell customers about your skincare formulation philosophy, ingredients quality, or story..."
-                      className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow resize-y"
-                      style={{ border: `1px solid ${C.border}`, background: "rgba(255,255,255,0.72)", backdropFilter: "blur(8px)", color: C.text }}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold block mb-1.5" style={{ color: C.textSecondary }}>
-                      Primary Product Specialties & Categories
-                    </label>
-                    <div className="flex flex-wrap gap-2">
-                      {[
-                        "Cleansers & Balms",
-                        "Active Serums & Ampoules",
-                        "Barrier Moisturizers",
-                        "SPF & Sun Protection",
-                        "Herbal & Botanical Extracts",
-                        "Acne Treatments",
-                        "Face Oils & Elixirs",
-                        "Eye & Lip Care",
-                      ].map((spec) => {
-                        const isIncluded = form.bio?.includes(spec);
-                        return (
-                          <button
-                            key={spec}
-                            type="button"
-                            onClick={() => {
-                              const currentBio = form.bio || "";
-                              if (isIncluded) {
-                                setForm({ ...form, bio: currentBio.replace(` [Specialty: ${spec}]`, "").replace(`Specialty: ${spec}`, "").trim() });
-                              } else {
-                                setForm({ ...form, bio: `${currentBio} [Specialty: ${spec}]`.trim() });
-                              }
-                            }}
-                            className="text-xs px-2.5 py-1 rounded-lg border transition-all"
-                            style={{
-                              borderColor: isIncluded ? C.primary : C.border,
-                              background: isIncluded ? C.primaryGhost : "transparent",
-                              color: isIncluded ? C.primary : C.textSecondary,
-                              fontWeight: isIncluded ? 600 : 400,
-                            }}
-                          >
-                            {isIncluded ? `✓ ${spec}` : `+ ${spec}`}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                        Customer Support Email
-                      </label>
-                      <input
-                        type="email"
-                        value={form.contactEmail}
-                        onChange={(e) => setForm({ ...form, contactEmail: e.target.value })}
-                        placeholder="support@yourbrand.com"
-                        className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                        style={{ border: `1px solid ${C.border}`, background: "rgba(255,255,255,0.72)", backdropFilter: "blur(8px)", color: C.text }}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-semibold block mb-1" style={{ color: C.textSecondary }}>
-                        Contact Phone
-                      </label>
-                      <input
-                        type="tel"
-                        value={form.phone}
-                        onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                        placeholder="+977-98XXXXXXXX"
-                        className="w-full px-3.5 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                        style={{ border: `1px solid ${C.border}`, background: "rgba(255,255,255,0.72)", backdropFilter: "blur(8px)", color: C.text }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </div>
-
-            {/* Store Monogram / Avatar Logo Card */}
-            <div className="animate-fade-in-up opacity-0 stagger-3">
-              <Card
-                className="p-6 space-y-4 rounded-2xl"
-                style={{
-                  background: "rgba(255,255,255,0.72)",
-                  backdropFilter: "blur(16px) saturate(180%)",
-                  WebkitBackdropFilter: "blur(16px) saturate(180%)",
-                  border: `1px solid ${C.borderLight}`,
-                  boxShadow: "0 1px 3px rgba(0,0,0,0.04), 0 4px 24px rgba(0,0,0,0.02)",
-                }}
-              >
-                <div>
-                  <h2 className="text-lg font-semibold" style={{ color: C.text }}>
-                    Store Monogram / Brand Avatar
-                  </h2>
-                  <p className="text-xs mt-0.5" style={{ color: C.textMuted }}>
-                    Your primary apothecary logo or monogram icon displayed in the directory, product cards, and order receipts. Recommended: square 400×400px.
-                  </p>
-                </div>
-                <div>
-                  <ImageUpload
-                    value={form.logo ? [form.logo] : []}
-                    onChange={(urls) => setForm({ ...form, logo: urls[0] || "" })}
-                    maxFiles={1}
-                  />
-                </div>
-              </Card>
-            </div>
-
-            {/* Panoramic Laboratory Cover Banner Card */}
-            <div className="animate-fade-in-up opacity-0 stagger-4">
-              <Card
-                className="p-6 space-y-4 rounded-2xl"
-                style={{
-                  background: "rgba(255,255,255,0.72)",
-                  backdropFilter: "blur(16px) saturate(180%)",
-                  WebkitBackdropFilter: "blur(16px) saturate(180%)",
-                  border: `1px solid ${C.borderLight}`,
-                  boxShadow: "0 1px 3px rgba(0,0,0,0.04), 0 4px 24px rgba(0,0,0,0.02)",
-                }}
-              >
-                <div>
-                  <h2 className="text-lg font-semibold" style={{ color: C.text }}>
-                    Panoramic Laboratory Banner / Cover Image
-                  </h2>
-                  <p className="text-xs mt-0.5" style={{ color: C.textMuted }}>
-                    The panoramic hero background displayed on your boutique profile and at the top of your card in the Artisan Apothecaries directory (`/shops`). Recommended: 1200×400px landscape.
-                  </p>
-                </div>
-                <div>
-                  <ImageUpload
-                    value={form.banner ? [form.banner] : []}
-                    onChange={(urls) => setForm({ ...form, banner: urls[0] || "" })}
-                    maxFiles={1}
-                  />
-                </div>
-              </Card>
-            </div>
-
-            <div className="animate-fade-in-up opacity-0 stagger-4">
-              {error && (
-                <div
-                  className="p-4 rounded-xl text-sm font-semibold"
-                  style={{ background: "rgba(181, 74, 74, 0.06)", border: `1px solid rgba(181, 74, 74, 0.2)`, color: "#8b3a3a" }}
-                >
-                  {error}
-                </div>
-              )}
-
-              {success && (
-                <div
-                  className="p-4 rounded-xl text-sm font-semibold flex items-center gap-2 animate-success-pop"
-                  style={{ background: "rgba(45, 90, 61, 0.06)", border: `1px solid rgba(45, 90, 61, 0.15)`, color: C.primary }}
-                >
-                  <CheckCircle2 size={16} /> {success}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end animate-fade-in-up opacity-0 stagger-5">
-              <Button
-                type="submit"
-                disabled={saving}
-                className="magnetic-btn text-white font-semibold px-8 py-2.5 rounded-xl shadow-sm transition-all duration-300"
-                style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}
-              >
-                {saving ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Saving...
-                  </>
-                ) : (
-                  "Save Store Settings"
-                )}
-              </Button>
-            </div>
-          </form>
-        </main>
       </div>
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <Card>
+          <CardHeader className="border-b border-border-light pb-4">
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-8 items-center justify-center rounded-xl bg-muted text-primary">
+                <Store className="size-4" aria-hidden="true" />
+              </span>
+              <CardTitle>Apothecary Details</CardTitle>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-5 space-y-4">
+            <Field label="Store Name" required>
+              {({ id }) => (
+                <Input
+                  id={id}
+                  required
+                  placeholder="e.g. Himalayan Botanicals"
+                  value={form.storeName}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, storeName: e.target.value }))
+                  }
+                />
+              )}
+            </Field>
+
+            <Field
+              label="Store Bio & Formulation Philosophy"
+              hint="Describe your ingredients, sourcing, and skincare approach honestly."
+            >
+              {({ id, describedBy }) => (
+                <Textarea
+                  id={id}
+                  aria-describedby={describedBy}
+                  rows={4}
+                  placeholder="Share your formulation standards and skincare focus..."
+                  value={form.bio}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, bio: e.target.value }))
+                  }
+                />
+              )}
+            </Field>
+
+            <div>
+              <span className="block text-xs font-semibold text-foreground">
+                Formulation Specialties
+              </span>
+              <div
+                role="group"
+                aria-label="Formulation specialties"
+                className="mt-2.5 flex flex-wrap gap-2"
+              >
+                {SPECIALTIES.map((spec) => {
+                  const active = form.bio.includes(spec);
+                  return (
+                    <button
+                      key={spec}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleSpecialty(spec)}
+                      className={cn(
+                        "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer",
+                        active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-card text-text-secondary hover:border-border-strong",
+                      )}
+                    >
+                      {active && <Check className="size-3" aria-hidden="true" />}
+                      {spec}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Customer Support Email">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    type="email"
+                    placeholder="support@yourbrand.com"
+                    value={form.contactEmail}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, contactEmail: e.target.value }))
+                    }
+                  />
+                )}
+              </Field>
+
+              <Field label="Contact Phone">
+                {({ id }) => (
+                  <Input
+                    id={id}
+                    type="tel"
+                    placeholder="+977-98XXXXXXXX"
+                    value={form.phone}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, phone: e.target.value }))
+                    }
+                  />
+                )}
+              </Field>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="border-b border-border-light pb-4">
+            <CardTitle>Store Monogram / Brand Avatar</CardTitle>
+            <p className="text-xs text-text-secondary">
+              Displayed in the Apothecaries directory, product cards, and order
+              receipts. Recommended square 400×400 px.
+            </p>
+          </CardHeader>
+          <CardContent className="pt-5">
+            <ImageUpload
+              value={form.logo ? [form.logo] : []}
+              onChange={(urls) =>
+                setForm((f) => ({ ...f, logo: urls[0] || "" }))
+              }
+              maxFiles={1}
+            />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="border-b border-border-light pb-4">
+            <CardTitle>Storefront Cover Banner</CardTitle>
+            <p className="text-xs text-text-secondary">
+              Landscape cover displayed on your apothecary detail page and
+              directory card. Recommended 1200×400 px.
+            </p>
+          </CardHeader>
+          <CardContent className="pt-5">
+            <ImageUpload
+              value={form.banner ? [form.banner] : []}
+              onChange={(urls) =>
+                setForm((f) => ({ ...f, banner: urls[0] || "" }))
+              }
+              maxFiles={1}
+            />
+          </CardContent>
+        </Card>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-status-danger-fg/25 bg-status-danger-bg px-4 py-3 text-sm font-medium text-status-danger-fg"
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="flex justify-end gap-3">
+          <Button variant="outline" href="/seller/dashboard">
+            Cancel
+          </Button>
+          <Button type="submit" loading={saving}>
+            {saving ? "Saving…" : "Save Store Settings"}
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

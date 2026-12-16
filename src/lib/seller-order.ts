@@ -11,7 +11,9 @@ export function serializeSellerOrder(
   sellerId: string,
 ): SellerOrder {
   const fulfillment = order.fulfillments.find((row) => row.sellerId === sellerId);
-  const items = order.items.filter((item) => item.product.sellerId === sellerId);
+  const items = order.items.filter(
+    (item) => (item.sellerIdSnapshot ?? item.product.sellerId) === sellerId,
+  );
 
   return {
     id: order.id,
@@ -20,8 +22,15 @@ export function serializeSellerOrder(
     orderStatus: order.status,
     paymentStatus: order.paymentStatus,
     paymentProvider: order.paymentProvider,
+    subtotal: Number(order.subtotal),
+    shippingFee: Number(order.shippingFee),
+    discount: Number(order.discount),
+    currency: order.currency,
     totalAmount: Number(order.totalAmount),
-    sellerSubtotal: items.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0),
+    sellerSubtotal: items.reduce(
+      (sum, item) => sum + Number(item.priceSnapshot ?? item.price) * item.quantity,
+      0,
+    ),
     shippingAddress: order.shippingAddress,
     latitude: order.latitude,
     longitude: order.longitude,
@@ -40,6 +49,8 @@ export function serializeSellerOrder(
     cancelReason: fulfillment?.cancelReason ?? order.cancelReason,
     refundStatus: order.refundStatus,
     refundReason: order.refundReason,
+    returnReason: order.returnReason,
+    refundAmount: order.refundAmount !== null ? Number(order.refundAmount) : null,
     refundRequestedAt: order.refundRequestedAt?.toISOString() ?? null,
     refundedAt: order.refundedAt?.toISOString() ?? null,
     returnRequestedAt: order.returnRequestedAt?.toISOString() ?? null,
@@ -49,12 +60,17 @@ export function serializeSellerOrder(
     items: items.map((item) => ({
       id: item.id,
       quantity: item.quantity,
-      price: Number(item.price),
+      price: Number(item.priceSnapshot ?? item.price),
+      titleSnapshot: item.titleSnapshot || item.product.title,
+      priceSnapshot: Number(item.priceSnapshot ?? item.price),
+      imageSnapshot: item.imageSnapshot ?? item.product.images[0]?.url ?? null,
       product: {
         id: item.product.id,
-        title: item.product.title,
+        title: item.titleSnapshot || item.product.title,
         slug: item.product.slug,
-        images: item.product.images.map((image) => ({ url: image.url })),
+        images: item.imageSnapshot
+          ? [{ url: item.imageSnapshot }]
+          : item.product.images.map((image) => ({ url: image.url })),
       },
     })),
   };

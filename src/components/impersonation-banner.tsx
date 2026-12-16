@@ -2,21 +2,22 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ArrowLeft, UserCog } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import { UserCog, X, ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 /**
  * Floating banner shown to admins while impersonating another user.
- * Mount this in a layout that is shared across all pages (e.g. root layout or a client wrapper).
- * It reads the session and only renders when `impersonatedBy` is set.
+ * Reads the active session and renders only when `impersonatedBy` is set.
  */
 export function ImpersonationBanner() {
   const { data: session } = authClient.useSession();
   const router = useRouter();
   const [loading, setLoading] = useState(false);
 
-  // The Better Auth admin plugin sets `session.session.impersonatedBy` when impersonating
-  const impersonatedBy = (session?.session as { impersonatedBy?: string } | null)?.impersonatedBy;
+  const impersonatedBy = (
+    session?.session as { impersonatedBy?: string } | null
+  )?.impersonatedBy;
 
   if (!impersonatedBy) return null;
 
@@ -35,21 +36,25 @@ export function ImpersonationBanner() {
 
   return (
     <div
-      className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[9999] flex items-center gap-3 px-5 py-3 rounded-2xl shadow-2xl border border-amber-300 text-sm font-semibold"
-      style={{ background: "#FEF3C7", color: "#92400E", maxWidth: "calc(100vw - 48px)" }}
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-4 left-1/2 z-[95] flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-2xl border border-status-warning-fg/30 bg-status-warning-bg px-4 py-2.5 text-xs font-semibold text-status-warning-fg shadow-[0_20px_48px_-12px_rgba(26,29,33,0.18)] sm:text-sm"
     >
-      <UserCog className="w-4 h-4 shrink-0 text-amber-600" />
-      <span className="flex-1 min-w-0">
-        Impersonating <strong>{session?.user?.name}</strong> ({session?.user?.email})
+      <UserCog className="size-4 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate">
+        Impersonating <strong>{session?.user?.name}</strong> (
+        {session?.user?.email})
       </span>
-      <button
-        onClick={handleStop}
-        disabled={loading}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-700 text-white text-xs font-bold transition-opacity hover:opacity-80 disabled:opacity-50 shrink-0"
+      <Button
+        type="button"
+        size="sm"
+        loading={loading}
+        onClick={() => void handleStop()}
+        className="bg-status-warning-fg text-white hover:opacity-90"
       >
-        <ArrowLeft className="w-3 h-3" />
+        <ArrowLeft className="size-3.5" aria-hidden="true" />
         {loading ? "Stopping…" : "Stop Impersonating"}
-      </button>
+      </Button>
     </div>
   );
 }

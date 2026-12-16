@@ -18,9 +18,17 @@ export async function GET(request: NextRequest) {
     }
     const { page, limit, skip } = pagination;
 
+    const where = {
+      userId: session.user.id,
+      product: {
+        deletedAt: null,
+        seller: { isVerified: true },
+      },
+    };
+
     const [items, total] = await Promise.all([
       prisma.wishlist.findMany({
-        where: { userId: session.user.id },
+        where,
         include: {
           product: {
             include: {
@@ -34,7 +42,7 @@ export async function GET(request: NextRequest) {
         skip,
         take: limit,
       }),
-      prisma.wishlist.count({ where: { userId: session.user.id } }),
+      prisma.wishlist.count({ where }),
     ]);
 
     const formatted = items.map((w) => {
@@ -52,7 +60,13 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    return NextResponse.json({ items: formatted, total, page, limit });
+    return NextResponse.json({
+      items: formatted,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    });
   } catch (error) {
     console.error("Error fetching wishlist:", error);
     return NextResponse.json({ error: "Failed to fetch wishlist" }, { status: 500 });
@@ -75,9 +89,14 @@ export async function POST(request: NextRequest) {
 
     const product = await prisma.product.findUnique({
       where: { id: productId },
-      select: { id: true, status: true, deletedAt: true },
+      select: {
+        id: true,
+        status: true,
+        deletedAt: true,
+        seller: { select: { isVerified: true } },
+      },
     });
-    if (!product || product.status !== "ACTIVE" || product.deletedAt) {
+    if (!product || product.status !== "ACTIVE" || product.deletedAt || !product.seller.isVerified) {
       return NextResponse.json({ error: "Product not available" }, { status: 400 });
     }
 
@@ -87,7 +106,6 @@ export async function POST(request: NextRequest) {
     });
 
     if (existing) {
-      // Conditional delete makes concurrent toggles idempotent.
       await prisma.wishlist.deleteMany({ where: { id: existing.id } });
       return NextResponse.json({ wishlisted: false });
     }

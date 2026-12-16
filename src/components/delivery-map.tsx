@@ -51,13 +51,20 @@ function MapView({
 
   useEffect(() => {
     if (latitude !== null && longitude !== null) {
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       map.flyTo([latitude, longitude], Math.max(map.getZoom(), 15), {
-        duration: 0.8,
+        duration: reducedMotion ? 0 : 0.8,
       });
     }
   }, [latitude, longitude, map]);
 
   return null;
+}
+
+function currentEpochMs(): number {
+  return Date.now();
 }
 
 function distanceMeters(
@@ -138,43 +145,6 @@ export default function DeliveryMap({
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [expanded]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      if (valueRef.current?.latitude != null && valueRef.current?.longitude != null) {
-        return;
-      }
-      if (!("geolocation" in navigator)) return;
-      if (typeof window !== "undefined" && !window.isSecureContext) return;
-
-      const locate = () => {
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            if (valueRef.current?.latitude != null) return;
-            const { latitude: lat, longitude: lng } = position.coords;
-            if (isWithinNepal(lat, lng)) void resolveCoordinates(lat, lng);
-          },
-          () => {},
-          { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
-        );
-      };
-
-      if (navigator.permissions?.query) {
-        navigator.permissions
-          .query({ name: "geolocation" })
-          .then((status) => {
-            if (status.state !== "denied") locate();
-          })
-          .catch(() => locate());
-      } else {
-        locate();
-      }
-    }, 1500);
-
-    return () => clearTimeout(timer);
-    // Auto-locate once when the picker opens without a saved location.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const latitude = value?.latitude ?? null;
   const longitude = value?.longitude ?? null;
@@ -313,7 +283,7 @@ export default function DeliveryMap({
       return;
     }
 
-    const now = Date.now();
+    const now = currentEpochMs();
     const last = lastLiveRef.current;
 
     if (!last) {
@@ -393,20 +363,20 @@ export default function DeliveryMap({
       {expanded && (
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold" style={{ color: "#1A1D21" }}>
+            <h3 id="expanded-map-title" className="text-base font-semibold text-foreground">
               Choose your delivery location
-            </p>
-            <p className="text-xs" style={{ color: "#5A5F6B" }}>
-              Search, tap the map, or use your live location.
+            </h3>
+            <p className="text-xs text-text-secondary">
+              Search, tap the map, or click &ldquo;Use my location&rdquo;.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setExpanded(false)}
-            className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
-            style={{ border: "1px solid #E5E7EB", color: "#5A5F6B" }}
+            aria-label="Close expanded delivery map"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted cursor-pointer"
           >
-            <Minimize2 className="h-4 w-4" /> Close
+            <Minimize2 className="h-4 w-4" aria-hidden="true" /> Close
           </button>
         </div>
       )}
@@ -414,11 +384,12 @@ export default function DeliveryMap({
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
-            style={{ color: "#9CA3AF" }}
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
+            aria-hidden="true"
           />
           <input
             type="text"
+            aria-label="Search delivery place, street, or landmark in Nepal"
             value={query}
             disabled={disabled}
             onChange={(event) => setQuery(event.target.value)}
@@ -429,25 +400,20 @@ export default function DeliveryMap({
               }
             }}
             placeholder="Search a place, street, or landmark in Nepal"
-            className="w-full rounded-xl py-2.5 pl-9 pr-3 text-sm outline-none transition-all duration-300 input-focus-glow"
-            style={{
-              border: "1px solid #E5E7EB",
-              background: "#FFFFFF",
-              color: "#1A1D21",
-            }}
+            className="input-field-base min-h-11 w-full pl-9 pr-3 text-sm"
           />
         </div>
         <button
           type="button"
           onClick={() => void handleSearch()}
           disabled={disabled || searching}
-          className="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-opacity disabled:opacity-60"
-          style={{ background: "#2D5A3D" }}
+          aria-label="Search Nepal map locations"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
         >
           {searching ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           ) : (
-            <Search className="h-4 w-4" />
+            <Search className="h-4 w-4" aria-hidden="true" />
           )}
           Search
         </button>
@@ -455,44 +421,40 @@ export default function DeliveryMap({
           type="button"
           onClick={toggleTracking}
           disabled={disabled}
-          className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-opacity disabled:opacity-60"
-          style={{
-            border: `1px solid ${tracking ? "#2D5A3D" : "#E5E7EB"}`,
-            color: tracking ? "#2D5A3D" : "#5A5F6B",
-            background: tracking ? "rgba(45, 90, 61, 0.06)" : "transparent",
-          }}
-          title={tracking ? "Stop live location" : "Enable live location"}
+          aria-pressed={tracking}
+          aria-label={tracking ? "Stop using my live location" : "Use my current location"}
+          className={
+            tracking
+              ? "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-primary bg-primary/10 px-3.5 py-2.5 text-sm font-semibold text-primary transition-colors disabled:opacity-60 cursor-pointer"
+              : "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm font-semibold text-text-secondary hover:bg-muted hover:text-foreground transition-colors disabled:opacity-60 cursor-pointer"
+          }
+          title={tracking ? "Stop live location" : "Use my current location"}
         >
           {tracking ? (
-            <span className="relative flex h-4 w-4 items-center justify-center">
-              <span
-                className="absolute inline-flex h-3 w-3 animate-ping rounded-full opacity-60"
-                style={{ background: "#2D5A3D" }}
-              />
-              <span
-                className="relative inline-flex h-2.5 w-2.5 rounded-full"
-                style={{ background: "#2D5A3D" }}
-              />
+            <span className="relative flex h-4 w-4 items-center justify-center" aria-hidden="true">
+              <span className="absolute inline-flex h-3 w-3 animate-ping rounded-full bg-primary opacity-60" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
             </span>
           ) : (
-            <Crosshair className="h-4 w-4" />
+            <Crosshair className="h-4 w-4" aria-hidden="true" />
           )}
           <span className="hidden sm:inline">
-            {tracking ? "Tracking live" : "Live location"}
+            {tracking ? "Tracking live" : "Use my location"}
           </span>
         </button>
         <button
           type="button"
           onClick={() => setExpanded((current) => !current)}
           disabled={disabled}
-          className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-opacity disabled:opacity-60"
-          style={{ border: "1px solid #E5E7EB", color: "#5A5F6B" }}
+          aria-pressed={expanded}
+          aria-label={expanded ? "Minimize delivery map" : "Expand delivery map"}
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm font-semibold text-text-secondary hover:bg-muted hover:text-foreground transition-colors disabled:opacity-60 cursor-pointer"
           title={expanded ? "Close full screen map" : "Maximize map"}
         >
           {expanded ? (
-            <Minimize2 className="h-4 w-4" />
+            <Minimize2 className="h-4 w-4" aria-hidden="true" />
           ) : (
-            <Maximize2 className="h-4 w-4" />
+            <Maximize2 className="h-4 w-4" aria-hidden="true" />
           )}
           <span className="hidden lg:inline">
             {expanded ? "Close" : "Expand"}
@@ -507,11 +469,7 @@ export default function DeliveryMap({
             type="button"
             disabled={disabled || searching || resolving}
             onClick={() => void selectPopularCity(city)}
-            className="rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-60"
-            style={{
-              background: "rgba(45, 90, 61, 0.06)",
-              color: "#2D5A3D",
-            }}
+            className="min-h-8 rounded-full border border-border bg-muted/70 px-3 py-1 text-xs font-medium text-primary transition-colors hover:bg-muted disabled:opacity-60 cursor-pointer"
           >
             {city.name}
           </button>
@@ -519,32 +477,23 @@ export default function DeliveryMap({
       </div>
 
       {results.length > 0 && (
-        <ul
-          className="max-h-56 overflow-y-auto rounded-xl"
-          style={{ border: "1px solid #E5E7EB", background: "#FFFFFF" }}
-        >
+        <ul className="max-h-56 overflow-y-auto rounded-xl border border-border bg-card divide-y divide-border-light">
           {results.map((result) => (
             <li key={result.id}>
               <button
                 type="button"
                 onClick={() => selectResult(result)}
-                className="flex w-full items-start gap-2 px-3 py-2.5 text-left transition-colors hover:bg-black/[0.03]"
+                className="flex w-full items-start gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/60 cursor-pointer"
               >
                 <MapPin
-                  className="mt-0.5 h-4 w-4 shrink-0"
-                  style={{ color: "#2D5A3D" }}
+                  className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+                  aria-hidden="true"
                 />
                 <span className="min-w-0">
-                  <span
-                    className="block truncate text-sm font-medium"
-                    style={{ color: "#1A1D21" }}
-                  >
+                  <span className="block truncate text-sm font-medium text-foreground">
                     {result.name || result.displayName}
                   </span>
-                  <span
-                    className="block text-xs"
-                    style={{ color: "#5A5F6B" }}
-                  >
+                  <span className="block text-xs text-text-secondary">
                     {result.displayName}
                   </span>
                 </span>
@@ -555,7 +504,7 @@ export default function DeliveryMap({
       )}
 
       {hasSearched && results.length === 0 && searching && (
-        <p className="text-xs" style={{ color: "#5A5F6B" }}>
+        <p className="text-xs text-text-secondary">
           Searching OpenStreetMap…
         </p>
       )}
@@ -563,10 +512,9 @@ export default function DeliveryMap({
       <div
         className={
           expanded
-            ? "relative z-0 h-[calc(100vh-260px)] min-h-[420px] w-full overflow-hidden rounded-xl"
-            : "relative z-0 h-[320px] w-full overflow-hidden rounded-xl"
+            ? "relative z-0 h-[calc(100dvh-260px)] min-h-[360px] w-full overflow-hidden rounded-xl border border-border"
+            : "relative z-0 h-64 sm:h-[300px] w-full overflow-hidden rounded-xl border border-border"
         }
-        style={{ border: "1px solid #E5E7EB" }}
       >
         <MapContainer
           center={mapCenter}
@@ -609,55 +557,44 @@ export default function DeliveryMap({
           <button
             type="button"
             onClick={() => setExpanded(true)}
-            className="absolute right-3 top-3 z-[500] inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold shadow-sm"
-            style={{ color: "#2D5A3D", border: "1px solid #E5E7EB" }}
-            title="Maximize map"
+            aria-label="Maximize delivery map"
+            className="absolute right-3 top-3 z-[500] inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-primary shadow-sm hover:bg-muted cursor-pointer"
           >
-            <Maximize2 className="h-3.5 w-3.5" /> Maximize
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" /> Maximize
           </button>
         )}
 
         {resolving && (
-          <div
-            className="absolute inset-0 z-[500] flex items-center justify-center"
-            style={{ background: "rgba(250, 251, 252, 0.72)" }}
-          >
-            <Loader2
-              className="h-6 w-6 animate-spin"
-              style={{ color: "#2D5A3D" }}
-            />
+          <div className="absolute inset-0 z-[500] flex items-center justify-center bg-background/75 backdrop-blur-[1px]">
+            <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
           </div>
         )}
       </div>
 
-      <p className="text-xs" style={{ color: "#9CA3AF" }}>
+      <p className="text-xs text-text-muted">
         Press Enter or tap Search. Tap the map or drag the pin to fine-tune the
-        exact delivery point. Location access is requested so we can find where
-        you are right now. Search results © OpenStreetMap contributors.
+        exact delivery point. Location is only requested when you click &ldquo;Use my location&rdquo;. Search results © OpenStreetMap contributors.
       </p>
 
       {point && (
-        <div
-          className="rounded-xl p-3 text-sm"
-          style={{ background: "rgba(45, 90, 61, 0.06)" }}
-        >
-          <p className="flex items-center gap-1.5 font-semibold" style={{ color: "#2D5A3D" }}>
-            <MapPin className="h-4 w-4" />
+        <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm">
+          <p className="flex items-center gap-1.5 font-semibold text-primary">
+            <MapPin className="h-4 w-4" aria-hidden="true" />
             {value?.displayName || value?.address || "Pinned delivery location"}
           </p>
-          <p className="mt-1 text-xs" style={{ color: "#5A5F6B" }}>
+          <p className="mt-1 text-xs text-text-secondary">
             {[value?.address, value?.city, value?.state, value?.postalCode]
               .filter(Boolean)
               .join(", ") || "Address details captured from the map"}
           </p>
-          <p className="mt-1 font-mono text-[11px]" style={{ color: "#9CA3AF" }}>
+          <p className="mt-1 font-mono text-[11px] text-text-muted tabular-nums">
             {point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}
           </p>
         </div>
       )}
 
       {error && (
-        <p className="text-xs" style={{ color: "#B54A4A" }}>
+        <p role="alert" className="text-xs font-medium text-status-danger-fg">
           {error}
         </p>
       )}
@@ -666,7 +603,12 @@ export default function DeliveryMap({
 
   if (expanded && typeof document !== "undefined") {
     return createPortal(
-      <div className="fixed inset-0 z-[9999] overflow-y-auto bg-white p-4 sm:p-6">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="expanded-map-title"
+        className="fixed inset-0 z-[9999] overflow-y-auto bg-background p-4 sm:p-6"
+      >
         <div className="mx-auto w-full max-w-6xl space-y-3">{content}</div>
       </div>,
       document.body,

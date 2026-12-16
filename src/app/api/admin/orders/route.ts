@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
 import {
+  FULFILLMENT_STATUSES,
   ORDER_STATUS_LABELS,
   REFUND_STATUS_LABELS,
   isValidOrderStatus,
@@ -131,16 +132,30 @@ export async function PATCH(request: NextRequest) {
       const now = new Date();
 
       if (status && status !== existing.status) {
-        await tx.orderFulfillment.updateMany({
-          where: { orderId, status: { not: "CANCELLED" } },
+        const isFulfillmentStatus = (FULFILLMENT_STATUSES as readonly string[]).includes(status);
+        if (isFulfillmentStatus) {
+          await tx.orderFulfillment.updateMany({
+            where: { orderId, status: { not: "CANCELLED" } },
+            data: {
+              status,
+              ...(status === "CONFIRMED" ? { shippedAt: null, deliveredAt: null } : {}),
+              ...(status === "SHIPPED" ? { shippedAt: now } : {}),
+              ...(status === "DELIVERED" ? { deliveredAt: now } : {}),
+            },
+          });
+        }
+        await tx.order.update({
+          where: { id: orderId },
           data: {
             status,
-            ...(status === "CONFIRMED" ? { shippedAt: null, deliveredAt: null } : {}),
-            ...(status === "SHIPPED" ? { shippedAt: now } : {}),
-            ...(status === "DELIVERED" ? { deliveredAt: now } : {}),
+            ...(status === "CONFIRMED" && !existing.confirmedAt ? { confirmedAt: now } : {}),
+            ...(status === "SHIPPED" && !existing.shippedAt ? { shippedAt: now } : {}),
+            ...(status === "DELIVERED" && !existing.deliveredAt ? { deliveredAt: now } : {}),
+            ...(status === "RETURN_REQUESTED" && !existing.returnRequestedAt
+              ? { returnRequestedAt: now }
+              : {}),
           },
         });
-        await tx.order.update({ where: { id: orderId }, data: { status } });
       }
 
       if (paymentStatus && paymentStatus !== existing.paymentStatus) {

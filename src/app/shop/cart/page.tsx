@@ -1,21 +1,33 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ArrowLeft, Trash2, ShoppingBag, ArrowRight, Leaf, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { formatCurrency } from "@/lib/utils";
-import { authClient } from "@/lib/auth-client";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Loader2,
+  Minus,
+  Plus,
+  ShieldCheck,
+  ShoppingBag,
+  Trash2,
+} from "lucide-react";
+import { ConsultIcon } from "@/components/icons/consult-icon";
 import { StoreNavbar } from "@/components/store-navbar";
+import { StoreFooter } from "@/components/store-footer";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Breadcrumb, EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
+import { useToast } from "@/components/ui/toast";
+import { formatCurrency } from "@/lib/format";
 
-type CartItem = {
+interface CartItemData {
   id: string;
   productId: string;
   quantity: number;
   effectivePrice: number;
   inStock: boolean;
+  unavailableReason: string | null;
   product: {
     id: string;
     title: string;
@@ -24,378 +36,475 @@ type CartItem = {
     discountPrice: number | null;
     stock: number;
     images: { url: string }[];
-    seller: { storeName: string; storeSlug: string } | null;
+    seller?: {
+      storeName: string;
+      storeSlug: string;
+      isVerified: boolean;
+    } | null;
   };
-};
-
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  accent: "#7C6BEA",
-  accentGhost: "rgba(124, 107, 234, 0.08)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
+}
 
 export default function CartPage() {
-  const router = useRouter();
-  const { data: session, isPending } = authClient.useSession();
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  const { toast } = useToast();
+  const [cartItems, setCartItems] = useState<CartItemData[]>([]);
   const [total, setTotal] = useState(0);
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [updating, setUpdating] = useState<string | null>(null);
-  const pendingRef = useRef(new Set<string>());
-  const loadSeqRef = useRef(0);
-  const mutationSeqRef = useRef(0);
-  const appliedSeqRef = useRef(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [unauthorized, setUnauthorized] = useState(false);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const recomputeTotal = (items: CartItem[]) =>
-    items.reduce((sum, item) => sum + item.effectivePrice * item.quantity, 0);
-
-  const loadCart = useCallback(async () => {
-    const requestSeq = ++loadSeqRef.current;
+  const fetchCart = useCallback(async () => {
     try {
-      const res = await fetch("/api/cart", { cache: "no-store" });
+      const res = await fetch("/api/cart");
       if (res.status === 401) {
-        router.push("/sign-in?callbackUrl=/shop/cart");
+        setError(null);
+        setUnauthorized(true);
+        setCartItems([]);
+        setTotal(0);
         return;
       }
-      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || "Could not load your cart.");
+        throw new Error("Could not load your shopping bag.");
       }
-      if (requestSeq !== loadSeqRef.current) return;
-      setCartItems(Array.isArray(data?.items) ? data.items : []);
-      setTotal(typeof data?.total === "number" ? data.total : 0);
-      setLoadError("");
-      try {
-        window.dispatchEvent(new Event("cart-updated"));
-      } catch {}
-    } catch (err) {
-      if (requestSeq !== loadSeqRef.current) return;
-      console.error("Failed to load cart:", err);
-      setLoadError(err instanceof Error ? err.message : "Could not load your cart.");
+      const data = await res.json();
+      setError(null);
+      setUnauthorized(false);
+      setCartItems(data.items ?? []);
+      setTotal(Number(data.total ?? 0));
+    } catch {
+      setError("Unable to load your shopping bag right now.");
     } finally {
-      if (requestSeq === loadSeqRef.current) setLoaded(true);
+      setLoading(false);
     }
-  }, [router]);
+  }, []);
 
   useEffect(() => {
-    if (!isPending) {
-      if (!session?.user) {
-        router.push("/sign-in?callbackUrl=/shop/cart");
-      } else {
-        loadCart();
-      }
-    }
-  }, [isPending, session, loadCart, router]);
+    void fetchCart();
+    return () => {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    };
+  }, [fetchCart]);
 
-  const applyServerSnapshot = (snapshot: { items?: CartItem[]; total?: number } | null, seq: number) => {
-    if (!snapshot || !Array.isArray(snapshot.items)) return false;
-    if (seq < appliedSeqRef.current) return true;
-    appliedSeqRef.current = seq;
-    setCartItems(snapshot.items);
-    setTotal(typeof snapshot.total === "number" ? snapshot.total : recomputeTotal(snapshot.items));
-    try {
-      window.dispatchEvent(new Event("cart-updated"));
-    } catch {}
-    return true;
+  const applyCartSnapshot = (data: { items?: CartItemData[]; total?: number }) => {
+    setCartItems(data.items ?? []);
+    setTotal(Number(data.total ?? 0));
+    window.dispatchEvent(new Event("cart-updated"));
   };
 
-  const updateQuantity = async (itemId: string, newQty: number) => {
-    if (newQty < 1) {
+  const updateQuantity = async (itemId: string, nextQty: number) => {
+    if (updatingId) return;
+    if (nextQty <= 0) {
       await removeItem(itemId);
       return;
     }
-    if (pendingRef.current.has(itemId)) return;
-    const current = cartItems.find((item) => item.id === itemId);
-    if (!current) return;
-    if (newQty > Math.min(20, current.product.stock)) {
-      setActionError(`Only ${Math.min(20, current.product.stock)} available.`);
-      return;
-    }
-
-    const previousItems = cartItems;
-    const previousTotal = total;
-    const seq = ++mutationSeqRef.current;
-    pendingRef.current.add(itemId);
-    setUpdating(itemId);
-    setActionError("");
-
-    const optimisticItems = cartItems.map((item) =>
-      item.id === itemId
-        ? { ...item, quantity: newQty, inStock: newQty <= item.product.stock }
-        : item,
-    );
-    setCartItems(optimisticItems);
-    setTotal(recomputeTotal(optimisticItems));
-
+    setUpdatingId(itemId);
     try {
       const res = await fetch("/api/cart", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ itemId, quantity: newQty }),
+        body: JSON.stringify({ cartItemId: itemId, quantity: nextQty }),
       });
-      const data = await res.json().catch(() => null);
-      if (res.status === 401) {
-        router.push("/sign-in?callbackUrl=/shop/cart");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          tone: "error",
+          title: "Quantity not updated",
+          description: data.error || "Please try again.",
+        });
         return;
       }
-      if (!res.ok) {
-        throw new Error(data?.error || "Could not update quantity.");
-      }
-      pendingRef.current.delete(itemId);
-      if (pendingRef.current.size === 0) {
-        if (!applyServerSnapshot(data, seq)) await loadCart();
-      }
-    } catch (err) {
-      pendingRef.current.delete(itemId);
-      setCartItems(previousItems);
-      setTotal(previousTotal);
-      setActionError(err instanceof Error ? err.message : "Could not update quantity.");
+      applyCartSnapshot(data);
+    } catch {
+      toast({
+        tone: "error",
+        title: "Network error",
+        description: "Unable to update quantity.",
+      });
     } finally {
-      pendingRef.current.delete(itemId);
-      setUpdating((currentId) => (currentId === itemId ? null : currentId));
+      setUpdatingId(null);
+    }
+  };
+
+  const restoreRemovedItem = async (productId: string, quantity: number, title: string) => {
+    try {
+      const res = await fetch("/api/cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId, quantity }),
+      });
+      if (!res.ok) {
+        toast({ tone: "error", title: "Could not restore item" });
+        return;
+      }
+      const data = await res.json();
+      applyCartSnapshot(data);
+      toast({ tone: "success", title: "Restored to bag", description: title });
+    } catch {
+      toast({ tone: "error", title: "Could not restore item" });
     }
   };
 
   const removeItem = async (itemId: string) => {
-    if (pendingRef.current.has(itemId)) return;
-    const previousItems = cartItems;
-    const previousTotal = total;
-    const seq = ++mutationSeqRef.current;
-    pendingRef.current.add(itemId);
-    setUpdating(itemId);
-    setActionError("");
-
-    const optimisticItems = cartItems.filter((item) => item.id !== itemId);
-    setCartItems(optimisticItems);
-    setTotal(recomputeTotal(optimisticItems));
+    if (updatingId) return;
+    const removed = cartItems.find((i) => i.id === itemId);
+    setUpdatingId(itemId);
 
     try {
       const res = await fetch(`/api/cart?itemId=${encodeURIComponent(itemId)}`, {
         method: "DELETE",
       });
-      const data = await res.json().catch(() => null);
-      if (res.status === 401) {
-        router.push("/sign-in?callbackUrl=/shop/cart");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast({
+          tone: "error",
+          title: "Could not remove item",
+          description: data.error || "Please try again.",
+        });
         return;
       }
-      if (!res.ok) {
-        throw new Error(data?.error || "Could not remove item.");
+      applyCartSnapshot(data);
+      if (removed) {
+        toast({
+          tone: "info",
+          title: `Removed ${removed.product.title}`,
+          action: {
+            label: "Undo",
+            onClick: () =>
+              restoreRemovedItem(
+                removed.productId,
+                removed.quantity,
+                removed.product.title,
+              ),
+          },
+        });
       }
-      pendingRef.current.delete(itemId);
-      if (pendingRef.current.size === 0) {
-        if (!applyServerSnapshot(data, seq)) await loadCart();
-      }
-    } catch (err) {
-      pendingRef.current.delete(itemId);
-      setCartItems(previousItems);
-      setTotal(previousTotal);
-      setActionError(err instanceof Error ? err.message : "Could not remove item.");
+    } catch {
+      toast({ tone: "error", title: "Unable to remove item" });
     } finally {
-      pendingRef.current.delete(itemId);
-      setUpdating((currentId) => (currentId === itemId ? null : currentId));
+      setUpdatingId(null);
     }
   };
 
-  if (isPending || (!loaded && session?.user)) {
-    return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: C.bg }}>
-        <div className="w-10 h-10 border-4 rounded-full animate-spin" style={{ borderColor: C.border, borderTopColor: C.primary }} />
-      </div>
-    );
-  }
-
-  if (!loaded) return null;
+  const totalUnits = cartItems.reduce((sum, item) => sum + item.quantity, 0);
+  const blockedItems = cartItems.filter(
+    (item) => !item.inStock || Boolean(item.unavailableReason),
+  );
+  const canCheckout = cartItems.length > 0 && blockedItems.length === 0;
 
   return (
-    <div className="min-h-screen pb-20" style={{ background: C.bg, color: C.text }}>
-      <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
-        <div className="ambient-spot ambient-spot-primary w-[500px] h-[500px] -top-40 -right-40" />
-        <div className="ambient-spot ambient-spot-accent w-[400px] h-[400px] bottom-20 -left-40" />
-      </div>
-
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
       <StoreNavbar />
 
-      <main className="relative max-w-5xl mx-auto px-4 sm:px-6 pt-6 space-y-6 font-sans">
-        <div className="flex items-center justify-between">
-          <Link href="/shop" className="flex items-center gap-2 text-xs font-semibold text-[#5A5F6B] hover:text-[#2D5A3D] transition-colors">
-            <ArrowLeft className="w-3.5 h-3.5" /> Continue Shopping
-          </Link>
-          <h1 className="text-xl font-serif font-bold text-[#1A1D21]">Your Skincare Bag</h1>
+      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 pb-20 sm:px-6 lg:px-8">
+        <Breadcrumb
+          items={[{ label: "Shop", href: "/shop" }, { label: "Shopping Bag" }]}
+          className="mb-4"
+        />
+
+        <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="font-serif text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+              Shopping Bag
+            </h1>
+            {!loading && !unauthorized && cartItems.length > 0 && (
+              <p className="mt-1 text-sm text-text-secondary tabular-nums">
+                {totalUnits} {totalUnits === 1 ? "item" : "items"} ready for review
+              </p>
+            )}
+          </div>
+          {!loading && !unauthorized && cartItems.length > 0 && (
+            <Button href="/shop" variant="ghost" size="sm">
+              Continue Shopping
+            </Button>
+          )}
         </div>
-        {actionError && (
-          <div role="alert" className="rounded-xl px-4 py-3 text-sm" style={{ background: "rgba(181,74,74,0.08)", color: "#b54a4a", border: "1px solid rgba(181,74,74,0.2)" }}>
-            {actionError}
-          </div>
-        )}
-        {loadError ? (
-          <Card className="glass-card rounded-2xl">
-            <CardContent className="p-10 text-center space-y-4">
-              <p className="text-sm font-semibold" style={{ color: "#b54a4a" }}>{loadError}</p>
-              <Button variant="premium" onClick={() => { setLoadError(""); setLoaded(false); void loadCart(); }}>
-                Try again
-              </Button>
-            </CardContent>
-          </Card>
-        ) : cartItems.length === 0 ? (
-          <div className="animate-scale-in">
-            <Card className="glass-card rounded-2xl">
-              <CardContent className="p-12 text-center">
-                <div className="w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4 animate-float-gentle" style={{ background: C.primaryGhost }}>
-                  <ShoppingBag className="w-10 h-10" style={{ color: C.primary }} />
-                </div>
-                <h2 className="text-xl font-semibold" style={{ color: C.text }}>Your cart is empty</h2>
-                <p className="text-sm mt-1" style={{ color: C.textMuted }}>Discover curated skincare products for your routine.</p>
-                <Link href="/shop" className="mt-6 inline-block">
-                  <Button variant="premium" className="px-6 py-2.5 rounded-xl font-semibold">
-                    Explore Skincare Shop
-                  </Button>
-                </Link>
-              </CardContent>
-            </Card>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-            <div className="lg:col-span-2 space-y-4">
-              {cartItems.map((item, i) => (
-                <div
-                  key={item.id}
-                  className="animate-fade-in-left opacity-0 transition-all duration-300"
-                  style={{ animationDelay: `${i * 0.08}s` }}
-                >
-                  <Card className="glass-card hover-lift rounded-2xl">
-                    <CardContent className="p-4">
-                      <div className="flex items-center gap-4">
-                        <Link href={`/shop/${item.product.slug}`} className="w-20 h-20 rounded-xl overflow-hidden shrink-0" style={{ background: C.bgWarm, border: `1px solid ${C.border}` }}>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={item.product.images?.[0]?.url || "/placeholder-product.png"}
-                            alt={item.product.title}
-                            className="w-full h-full object-cover"
-                          />
-                        </Link>
 
-                        <div className="flex-1 min-w-0">
-                          <Link href={`/shop/${item.product.slug}`}>
-                            <h3 className="font-semibold text-base truncate hover:opacity-80" style={{ color: C.text }}>
-                              {item.product.title}
-                            </h3>
-                          </Link>
-                          {item.product.seller && (
-                            <p className="text-xs mt-0.5" style={{ color: C.textMuted }}>
-                              by {item.product.seller.storeName}
-                            </p>
-                          )}
-                          <p className="text-sm font-semibold mt-0.5" style={{ color: C.primary }}>
-                            {formatCurrency(item.effectivePrice)}
-                            {item.product.discountPrice && item.product.discountPrice < item.product.price && (
-                              <span className="text-xs font-normal line-through ml-2" style={{ color: C.textMuted }}>
-                                {formatCurrency(item.product.price)}
-                              </span>
-                            )}
-                          </p>
-                          {!item.inStock && (
-                            <p className="text-xs text-red-500 mt-0.5">⚠ Low stock — only {item.product.stock} left</p>
-                          )}
-
-                          <div className="flex items-center gap-3 mt-3">
-                            <div className="flex items-center rounded-lg glass-card" style={{ border: `1px solid ${C.border}` }}>
-                              <button
-                                type="button"
-                                onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                                disabled={updating === item.id}
-                                className="px-2.5 py-1 text-sm font-bold transition-colors duration-200 hover:opacity-70 disabled:opacity-40"
-                                style={{ color: C.textMuted }}
-                              >
-                                −
-                              </button>
-                              <span className="px-2.5 font-semibold text-sm" style={{ color: C.text }}>
-                                {updating === item.id ? <Loader2 size={12} className="animate-spin" /> : item.quantity}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                                disabled={updating === item.id || item.quantity >= Math.min(20, item.product.stock)}
-                                className="px-2.5 py-1 text-sm font-bold transition-colors duration-200 hover:opacity-70 disabled:opacity-40"
-                                style={{ color: C.textMuted }}
-                              >
-                                +
-                              </button>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => removeItem(item.id)}
-                              disabled={updating === item.id}
-                              className="p-1 transition-all duration-200 hover:scale-110 disabled:opacity-40"
-                              style={{ color: C.textMuted }}
-                            >
-                              <Trash2 size={16} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <span className="font-semibold text-base" style={{ color: C.text }}>
-                            {formatCurrency(item.effectivePrice * item.quantity)}
-                          </span>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
+        {loading ? (
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            <div className="lg:col-span-8 space-y-4">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <div key={idx} className="rounded-2xl border border-border bg-card p-4 flex gap-4">
+                  <Skeleton className="size-24 shrink-0 rounded-xl" />
+                  <div className="flex-1 space-y-3">
+                    <Skeleton className="h-5 w-1/2" />
+                    <Skeleton className="h-4 w-1/3" />
+                    <Skeleton className="h-10 w-36 rounded-xl" />
+                  </div>
                 </div>
               ))}
             </div>
-
-            <div className="animate-fade-in-right opacity-0 stagger-2">
-              <Card className="glass-card rounded-2xl sticky top-24">
-                <CardContent className="p-6 space-y-4">
-                  <h3 className="font-semibold text-lg pb-3" style={{ color: C.text, borderBottom: `1px solid ${C.borderLight}` }}>
-                    Order Summary
-                  </h3>
-
-                  <div className="space-y-2 text-sm" style={{ color: C.textSecondary }}>
-                    <div className="flex justify-between">
-                      <span>Subtotal ({cartItems.reduce((s, i) => s + i.quantity, 0)} items)</span>
-                      <span className="font-semibold" style={{ color: C.text }}>{formatCurrency(total)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Shipping</span>
-                      <span className="font-semibold" style={{ color: C.primary }}>Free</span>
-                    </div>
-                    <div className="pt-3 flex justify-between text-base font-semibold" style={{ color: C.text, borderTop: `1px solid ${C.borderLight}` }}>
-                      <span>Total</span>
-                      <span>{formatCurrency(total)}</span>
-                    </div>
-                  </div>
-
-                  <Link href="/shop/checkout">
-                    <Button variant="premium" className="w-full mt-4 py-6 rounded-xl shadow-sm font-semibold transition-all duration-300">
-                      Proceed to Checkout <ArrowRight className="w-4 h-4 ml-2" />
-                    </Button>
-                  </Link>
-
-                  <Link href="/shop" className="block text-center text-xs font-medium hover:opacity-70 mt-2" style={{ color: C.textSecondary }}>
-                    Continue Shopping
-                  </Link>
-                </CardContent>
-              </Card>
+            <div className="lg:col-span-4">
+              <Skeleton className="h-64 w-full rounded-2xl" />
             </div>
+          </div>
+        ) : unauthorized ? (
+          <EmptyState
+            icon={ShoppingBag}
+            title="Sign in to view your shopping bag"
+            description="Your saved formulations and checkout preferences sync securely to your Lucent account."
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Button href="/sign-in?callbackUrl=%2Fshop%2Fcart" variant="default">
+                  Sign In
+                </Button>
+                <Button href="/shop" variant="outline">
+                  Explore Formulations
+                </Button>
+              </div>
+            }
+          />
+        ) : error ? (
+          <ErrorState
+            message={error}
+            onRetry={() => {
+              setLoading(true);
+              setError(null);
+              void fetchCart();
+            }}
+          />
+        ) : cartItems.length === 0 ? (
+          <EmptyState
+            icon={ShoppingBag}
+            title="Your shopping bag is empty"
+            description="Explore verified botanical skincare formulations or ask Lucent AI for a personalized regimen."
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Button href="/shop" variant="default">
+                  Browse Catalog
+                </Button>
+                <Button href="/chat" variant="outline">
+                  <ConsultIcon className="size-4 text-ai" aria-hidden="true" />
+                  Start AI Consult
+                </Button>
+              </div>
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+            {/* Items Column */}
+            <div className="lg:col-span-8 space-y-4">
+              {blockedItems.length > 0 && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-3 rounded-2xl border border-status-warning-fg/25 bg-status-warning-bg px-4 py-3.5 text-sm text-status-warning-fg"
+                >
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <div>
+                    <p className="font-semibold">Action required before checkout</p>
+                    <p className="mt-0.5 text-xs">
+                      Adjust quantities or remove unavailable items marked below so all items can be fulfilled.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {cartItems.map((item) => {
+                const maxQty = Math.min(20, Math.max(1, item.product.stock));
+                const isUpdating = updatingId === item.id;
+                const imgUrl =
+                  !imgErrors[item.id] && item.product.images?.[0]?.url
+                    ? item.product.images[0].url
+                    : "/placeholder-product.svg";
+                const hasIssue = !item.inStock || Boolean(item.unavailableReason);
+
+                return (
+                  <article
+                    key={item.id}
+                    className="rounded-2xl border border-border bg-card p-4 sm:p-5 transition-colors"
+                  >
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                      <Link
+                        href={`/shop/${item.product.slug}`}
+                        className="size-24 sm:size-28 shrink-0 overflow-hidden rounded-xl border border-border-light bg-muted block"
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={item.product.title}
+                          className="h-full w-full object-cover"
+                          onError={() =>
+                            setImgErrors((prev) => ({ ...prev, [item.id]: true }))
+                          }
+                        />
+                      </Link>
+
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <Link
+                              href={`/shop/${item.product.slug}`}
+                              className="font-serif text-lg font-semibold text-foreground hover:text-primary transition-colors line-clamp-2"
+                            >
+                              {item.product.title}
+                            </Link>
+                            {item.product.seller?.storeName && (
+                              <p className="mt-0.5 text-xs text-text-muted">
+                                by{" "}
+                                {item.product.seller.isVerified ? (
+                                  <Link
+                                    href={`/shops/${item.product.seller.storeSlug}`}
+                                    className="font-medium text-text-secondary hover:text-primary"
+                                  >
+                                    {item.product.seller.storeName}
+                                  </Link>
+                                ) : (
+                                  <span>{item.product.seller.storeName}</span>
+                                )}
+                              </p>
+                            )}
+                          </div>
+
+                          <p className="text-base font-bold text-foreground tabular-nums shrink-0">
+                            {formatCurrency(item.effectivePrice * item.quantity)}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-semibold text-primary tabular-nums">
+                            {formatCurrency(item.effectivePrice)} each
+                          </span>
+                          {item.product.discountPrice !== null &&
+                            item.product.discountPrice < item.product.price && (
+                              <span className="text-text-muted line-through tabular-nums">
+                                {formatCurrency(item.product.price)}
+                              </span>
+                            )}
+                          {item.product.stock > 0 && item.product.stock <= 5 && !hasIssue && (
+                            <Badge variant="warning">Only {item.product.stock} left</Badge>
+                          )}
+                        </div>
+
+                        {hasIssue && (
+                          <p
+                            role="status"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-status-danger-bg px-2.5 py-1 text-xs font-medium text-status-danger-fg"
+                          >
+                            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {item.unavailableReason ||
+                                (item.product.stock <= 0
+                                  ? "Currently out of stock."
+                                  : `Only ${item.product.stock} available.`)}
+                            </span>
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                          <div
+                            className="inline-flex items-center rounded-xl border border-border bg-background p-0.5"
+                            role="group"
+                            aria-label={`Quantity for ${item.product.title}`}
+                          >
+                            <button
+                              type="button"
+                              aria-label={`Decrease quantity of ${item.product.title}`}
+                              disabled={isUpdating}
+                              onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                              className="inline-flex size-11 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 cursor-pointer"
+                            >
+                              <Minus className="size-4" aria-hidden="true" />
+                            </button>
+                            <span className="min-w-9 text-center text-sm font-semibold text-foreground tabular-nums">
+                              {isUpdating ? (
+                                <Loader2 className="mx-auto size-4 animate-spin text-primary" />
+                              ) : (
+                                item.quantity
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase quantity of ${item.product.title}`}
+                              disabled={
+                                isUpdating ||
+                                item.product.stock <= 0 ||
+                                item.quantity >= maxQty
+                              }
+                              onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                              className="inline-flex size-11 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40 cursor-pointer"
+                            >
+                              <Plus className="size-4" aria-hidden="true" />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            aria-label={`Remove ${item.product.title} from bag`}
+                            disabled={isUpdating}
+                            onClick={() => removeItem(item.id)}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-text-secondary transition-colors hover:bg-status-danger-bg hover:text-status-danger-fg disabled:opacity-40 cursor-pointer"
+                          >
+                            <Trash2 className="size-4" aria-hidden="true" />
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Summary Column */}
+            <aside className="lg:col-span-4">
+              <div className="sticky top-24 rounded-2xl border border-border bg-card p-6 space-y-5">
+                <h2 className="border-b border-border-light pb-3 font-serif text-xl font-semibold text-foreground">
+                  Order Summary
+                </h2>
+
+                <div className="space-y-2.5 text-sm text-text-secondary">
+                  <div className="flex items-center justify-between">
+                    <span>
+                      Subtotal ({totalUnits} {totalUnits === 1 ? "item" : "items"})
+                    </span>
+                    <span className="font-semibold text-foreground tabular-nums">
+                      {formatCurrency(total)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Standard Shipping</span>
+                    <span className="font-semibold text-primary">Included (NPR 0)</span>
+                  </div>
+                  <p className="text-xs text-text-muted leading-relaxed">
+                    Shipping is included on all Cash on Delivery launch orders across Nepal.
+                  </p>
+                </div>
+
+                <div className="flex items-baseline justify-between border-t border-border-light pt-4">
+                  <span className="text-base font-semibold text-foreground">Total</span>
+                  <span className="text-2xl font-bold text-foreground tabular-nums">
+                    {formatCurrency(total)}
+                  </span>
+                </div>
+
+                <Button
+                  href="/shop/checkout"
+                  variant="default"
+                  size="lg"
+                  disabled={!canCheckout}
+                  className="w-full"
+                >
+                  Proceed to Checkout
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                </Button>
+
+                {!canCheckout && blockedItems.length > 0 && (
+                  <p className="text-center text-xs text-status-danger-fg">
+                    Resolve stock availability notices above to continue.
+                  </p>
+                )}
+
+                <div className="flex items-center gap-2 rounded-xl bg-muted/65 px-3.5 py-2.5 text-xs text-text-secondary">
+                  <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span>Verified apothecaries · Pay cash upon delivery</span>
+                </div>
+              </div>
+            </aside>
           </div>
         )}
       </main>
+
+      <StoreFooter />
     </div>
   );
 }

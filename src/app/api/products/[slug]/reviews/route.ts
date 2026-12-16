@@ -13,17 +13,22 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     const product = await prisma.product.findFirst({
       where: { slug, deletedAt: null },
-      select: { id: true, status: true },
+      select: { id: true, status: true, seller: { select: { isVerified: true } } },
     });
 
-    if (!product || product.status !== "ACTIVE") {
+    if (!product || product.status !== "ACTIVE" || !product.seller.isVerified) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
 
     const [reviews, aggregate] = await Promise.all([
       prisma.review.findMany({
         where: { productId: product.id },
-        include: {
+        select: {
+          id: true,
+          rating: true,
+          comment: true,
+          isVerified: true,
+          createdAt: true,
           user: { select: { name: true, image: true } },
         },
         orderBy: { createdAt: "desc" },
@@ -37,14 +42,28 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     const session = await auth.api.getSession({ headers: request.headers });
     let hasPurchased = false;
-    let myReview: (typeof reviews)[number] | null = null;
+    let myReview: {
+      id: string;
+      rating: number;
+      comment: string | null;
+      isVerified: boolean;
+      createdAt: Date;
+      user: { name: string; image: string | null };
+    } | null = null;
 
     if (session?.user) {
       [hasPurchased, myReview] = await Promise.all([
         hasVerifiedPurchase(session.user.id, product.id),
         prisma.review.findFirst({
           where: { productId: product.id, userId: session.user.id },
-          include: { user: { select: { name: true, image: true } } },
+          select: {
+            id: true,
+            rating: true,
+            comment: true,
+            isVerified: true,
+            createdAt: true,
+            user: { select: { name: true, image: true } },
+          },
         }),
       ]);
     }
@@ -95,10 +114,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     const { slug } = await params;
     const product = await prisma.product.findFirst({
       where: { slug, deletedAt: null },
-      select: { id: true, status: true },
+      select: { id: true, status: true, seller: { select: { isVerified: true } } },
     });
 
-    if (!product || product.status !== "ACTIVE") {
+    if (!product || product.status !== "ACTIVE" || !product.seller.isVerified) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
 

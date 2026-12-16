@@ -6,8 +6,8 @@ import { prisma } from "@/lib/prisma";
 /**
  * POST /api/admin/impersonate
  * Body: { userId: string }
- * Starts an impersonation session for the given user.
- * Uses Better Auth's built-in admin.impersonateUser API.
+ * Starts an impersonation session via Better Auth, forwards session cookies,
+ * and records an immutable AuditLog entry.
  */
 export async function POST(request: NextRequest) {
   const { session, error } = await requireAdmin(request.headers);
@@ -21,12 +21,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "userId is required" }, { status: 400 });
     }
 
-    // Cannot impersonate yourself
     if (userId === session.user.id) {
       return NextResponse.json({ error: "Cannot impersonate yourself" }, { status: 400 });
     }
 
-    // Cannot impersonate another admin
     const target = await prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, name: true, email: true, role: true, banned: true },
@@ -36,17 +34,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    if (target.role === "admin") {
-      return NextResponse.json({ error: "Cannot impersonate another admin" }, { status: 403 });
+    if (target.role?.toLowerCase() === "admin") {
+      return NextResponse.json(
+        { error: "Cannot impersonate another admin" },
+        { status: 403 },
+      );
     }
 
-    // Use Better Auth admin plugin to create impersonation session
-    const impersonateResult = await auth.api.impersonateUser({
+    const authResponse = await auth.api.impersonateUser({
       body: { userId },
       headers: request.headers,
+      asResponse: true,
     });
 
-    // Audit log
+    if (!authResponse.ok) {
+      const errBody = await authResponse.json().catch(() => ({}));
+      return NextResponse.json(
+        { error: errBody?.message || "Failed to start impersonation" },
+        { status: authResponse.status },
+      );
+    }
+
     await prisma.auditLog.create({
       data: {
         actorId: session.user.id,
@@ -60,10 +68,13 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json(impersonateResult);
+    return authResponse;
   } catch (err) {
     console.error("Error starting impersonation:", err);
-    return NextResponse.json({ error: "Failed to start impersonation" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to start impersonation" },
+      { status: 500 },
+    );
   }
 }
 
@@ -73,13 +84,15 @@ export async function POST(request: NextRequest) {
  */
 export async function DELETE(request: NextRequest) {
   try {
-    const result = await auth.api.stopImpersonating({
+    return await auth.api.stopImpersonating({
       headers: request.headers,
+      asResponse: true,
     });
-
-    return NextResponse.json(result);
   } catch (err) {
     console.error("Error stopping impersonation:", err);
-    return NextResponse.json({ error: "Failed to stop impersonation" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to stop impersonation" },
+      { status: 500 },
+    );
   }
 }

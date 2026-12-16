@@ -4,8 +4,6 @@ import { auth } from "@/lib/auth";
 import { trackActivity } from "@/lib/activity";
 import { parseQuantity } from "@/lib/utils";
 
-// Server-side cart endpoints
-
 class CartError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -24,7 +22,7 @@ async function loadCartSnapshot(userId: string) {
           product: {
             include: {
               images: { orderBy: { sortOrder: "asc" }, take: 1 },
-              seller: { select: { storeName: true, storeSlug: true } },
+              seller: { select: { storeName: true, storeSlug: true, isVerified: true } },
             },
           },
         },
@@ -35,22 +33,40 @@ async function loadCartSnapshot(userId: string) {
 
   if (!cart) return { items: [], total: 0 };
 
-  const items = cart.items.map((item) => ({
-    ...item,
-    effectivePrice:
-      item.product.discountPrice !== null && Number(item.product.discountPrice) > 0
-        ? Number(item.product.discountPrice)
-        : Number(item.product.price),
-    inStock:
-      item.product.stock >= item.quantity &&
+  const items = cart.items.map((item) => {
+    const isVerifiedSeller = item.product.seller?.isVerified === true;
+    const isAvailable =
       item.product.status === "ACTIVE" &&
-      item.product.deletedAt === null,
-    product: {
-      ...item.product,
-      price: Number(item.product.price),
-      discountPrice: item.product.discountPrice !== null ? Number(item.product.discountPrice) : null,
-    },
-  }));
+      item.product.deletedAt === null &&
+      isVerifiedSeller;
+    const inStock = isAvailable && item.product.stock >= item.quantity;
+
+    let unavailableReason: string | null = null;
+    if (!isVerifiedSeller) {
+      unavailableReason = "Seller verification is pending — unavailable for checkout.";
+    } else if (item.product.deletedAt !== null || item.product.status !== "ACTIVE") {
+      unavailableReason = "This formulation is no longer available.";
+    } else if (item.product.stock <= 0) {
+      unavailableReason = "Out of stock — remove to proceed to checkout.";
+    } else if (item.product.stock < item.quantity) {
+      unavailableReason = `Only ${item.product.stock} left in stock — reduce quantity to continue.`;
+    }
+
+    return {
+      ...item,
+      effectivePrice:
+        item.product.discountPrice !== null && Number(item.product.discountPrice) > 0
+          ? Number(item.product.discountPrice)
+          : Number(item.product.price),
+      inStock,
+      unavailableReason,
+      product: {
+        ...item.product,
+        price: Number(item.product.price),
+        discountPrice: item.product.discountPrice !== null ? Number(item.product.discountPrice) : null,
+      },
+    };
+  });
 
   const total = items.reduce((sum, i) => sum + i.effectivePrice * i.quantity, 0);
   return { items, total };
@@ -89,10 +105,16 @@ export async function POST(request: NextRequest) {
 
     const product = await prisma.product.findUnique({
       where: { id: productId },
-      select: { id: true, status: true, stock: true, deletedAt: true },
+      select: {
+        id: true,
+        status: true,
+        stock: true,
+        deletedAt: true,
+        seller: { select: { isVerified: true } },
+      },
     });
 
-    if (!product || product.status !== "ACTIVE" || product.deletedAt) {
+    if (!product || product.status !== "ACTIVE" || product.deletedAt || !product.seller.isVerified) {
       return NextResponse.json({ error: "Product not available" }, { status: 400 });
     }
     if (product.stock < 1) {
@@ -153,12 +175,21 @@ export async function PATCH(request: NextRequest) {
 
     const item = await prisma.cartItem.findFirst({
       where: { id: itemId, cart: { userId: session.user.id } },
-      include: { product: { select: { stock: true, status: true, deletedAt: true } } },
+      include: {
+        product: {
+          select: {
+            stock: true,
+            status: true,
+            deletedAt: true,
+            seller: { select: { isVerified: true } },
+          },
+        },
+      },
     });
     if (!item) {
       return NextResponse.json({ error: "Item not found" }, { status: 404 });
     }
-    if (item.product.status !== "ACTIVE" || item.product.deletedAt) {
+    if (item.product.status !== "ACTIVE" || item.product.deletedAt || !item.product.seller.isVerified) {
       return NextResponse.json({ error: "Product not available" }, { status: 400 });
     }
     if (qty > item.product.stock) {

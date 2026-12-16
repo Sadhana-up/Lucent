@@ -1,223 +1,228 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import Image from "next/image";
+import { usePathname, useRouter } from "next/navigation";
 import {
-  LayoutDashboard,
-  Package,
-  PlusCircle,
-  ShoppingBag,
-  Store,
-  Leaf,
-  LogOut,
+  Bell,
   ChevronRight,
   ExternalLink,
-  Sparkles,
   Home,
+  LayoutDashboard,
+  LogOut,
+  Package,
+  ShoppingBag,
+  Store,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import { useRouter } from "next/navigation";
+import { ConsultIcon } from "@/components/icons/consult-icon";
+import { AppShell } from "@/components/app-shell";
+import { cn } from "@/lib/utils";
 
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryDark: "#1E3D2A",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  accent: "#7C6BEA",
-  accentGhost: "rgba(124, 107, 234, 0.08)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
-
-export function SellerSidebar({
-  storeName,
-  isVerified,
-  storeSlug,
-}: {
+interface SellerShellProps {
   storeName?: string;
   isVerified?: boolean;
   storeSlug?: string;
-}) {
+  unreadCount?: number;
+  children: React.ReactNode;
+}
+
+export function SellerShell({
+  storeName,
+  isVerified,
+  storeSlug,
+  unreadCount = 0,
+  children,
+}: SellerShellProps) {
   const pathname = usePathname();
   const router = useRouter();
 
   const handleSignOut = async () => {
-    try {
-      localStorage.removeItem("lucent_cart");
-    } catch {}
     await authClient.signOut();
     router.push("/sign-in");
+    router.refresh();
   };
 
   const navItems = [
-    { label: "Dashboard", href: "/seller/dashboard", icon: LayoutDashboard },
-    { label: "Products", href: "/seller/products", icon: Package },
-    { label: "Add Product", href: "/seller/products/new", icon: PlusCircle },
-    { label: "Orders", href: "/seller/orders", icon: ShoppingBag },
-    { label: "Store Settings", href: "/seller/profile", icon: Store },
+    { label: "Dashboard", href: "/seller/dashboard", icon: LayoutDashboard, exact: true },
+    { label: "Products", href: "/seller/products", icon: Package, exact: false },
+    { label: "Orders", href: "/seller/orders", icon: ShoppingBag, exact: false },
+    { label: "Notifications", href: "/shop/notifications", icon: Bell, badge: unreadCount, exact: true },
+    { label: "Store Settings", href: "/seller/profile", icon: Store, exact: true },
   ];
 
   const marketplaceLinks = [
     { label: "Marketplace Home", href: "/", icon: Home },
     { label: "Shop Formulations", href: "/shop", icon: ShoppingBag },
-    { label: "Artisan Apothecaries", href: "/shops", icon: Store },
-    { label: "AI Skin Consult", href: "/chat", icon: Sparkles },
+    { label: "Apothecaries", href: "/shops", icon: Store },
+    { label: "AI Consult", href: "/chat", icon: ConsultIcon },
   ];
 
   return (
-    <aside
-      className="w-64 flex flex-col min-h-screen sticky top-0 shrink-0"
-      style={{
-        background: "rgba(255,255,255,0.72)",
-        backdropFilter: "blur(24px) saturate(180%)",
-        WebkitBackdropFilter: "blur(24px) saturate(180%)",
-        borderRight: `1px solid ${C.border}`,
-      }}
-    >
-      {/* Brand Header */}
-      <div className="p-6" style={{ borderBottom: `1px solid ${C.borderLight}` }}>
-        <Link href="/" className="flex items-center gap-2.5">
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center transition-shadow duration-300"
-            style={{
-              background: "linear-gradient(135deg, #2D5A3D, #3D7A52)",
-              boxShadow: "0 0 20px rgba(45,90,61,0.15)",
-            }}
-          >
-            <Leaf className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <span className="text-lg font-semibold tracking-tight block leading-none" style={{ color: C.text }}>
-              Lucent
-            </span>
-            <span className="text-[11px] font-semibold uppercase tracking-wider block mt-1" style={{ color: C.primary }}>
-              Seller Hub
-            </span>
-          </div>
-        </Link>
-
-        {storeName ? (
-          <div
-            className="mt-4 p-2.5 rounded-xl transition-all duration-300"
-            style={{
-              background: "rgba(255,255,255,0.6)",
-              backdropFilter: "blur(8px)",
-              border: `1px solid ${C.borderLight}`,
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <div className="truncate">
-                <p className="text-xs font-semibold truncate" style={{ color: C.text }}>{storeName}</p>
-                <p className="text-[10px] font-medium" style={{ color: isVerified ? C.primary : "#D97706" }}>
-                  {isVerified ? "✓ Verified Artisan Lab" : "Pending Verification"}
-                </p>
+    <AppShell
+      workspaceLabel="Seller Hub"
+      sidebar={({ closeDrawer }) => (
+        <div className="flex h-full flex-col">
+          {/* Brand Header */}
+          <div className="border-b border-border p-5">
+            <Link href="/" onClick={closeDrawer} className="hidden lg:flex items-center gap-3">
+              <Image
+                src="/logo.jpeg"
+                alt="Lucent"
+                width={36}
+                height={36}
+                className="size-9 rounded-xl border border-border object-cover"
+              />
+              <div>
+                <span className="block font-serif text-lg font-bold leading-none text-primary-deep">
+                  Lucent
+                </span>
+                <span className="mt-1 block text-[11px] font-semibold uppercase tracking-wider text-primary">
+                  Seller Hub
+                </span>
               </div>
-              <ChevronRight className="w-4 h-4 shrink-0" style={{ color: C.textMuted }} />
-            </div>
-            {storeSlug && (
+            </Link>
+
+            {storeName ? (
+              <div className="lg:mt-4 rounded-xl border border-border bg-background p-3">
+                <Link
+                  href="/seller/profile"
+                  onClick={closeDrawer}
+                  className="flex items-center justify-between gap-2 group"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                      {storeName}
+                    </p>
+                    <p
+                      className={cn(
+                        "mt-0.5 text-[11px] font-semibold",
+                        isVerified ? "text-primary" : "text-status-warning-fg",
+                      )}
+                    >
+                      {isVerified ? "Verified Apothecary" : "Pending Verification"}
+                    </p>
+                  </div>
+                  <ChevronRight
+                    className="size-4 shrink-0 text-muted-foreground group-hover:text-primary transition-colors"
+                    aria-hidden="true"
+                  />
+                </Link>
+                {storeSlug && isVerified && (
+                  <Link
+                    href={`/shops/${storeSlug}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2.5 flex items-center gap-1.5 border-t border-border-light pt-2 text-xs font-semibold text-primary hover:underline"
+                  >
+                    <span>View Live Storefront</span>
+                    <ExternalLink className="size-3" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+            ) : (
               <Link
-                href={`/shops/${storeSlug}`}
-                target="_blank"
-                className="mt-2 pt-2 border-t flex items-center gap-1.5 text-[11px] font-bold text-[#2D5A3D] hover:underline"
-                style={{ borderColor: C.borderLight }}
+                href="/seller/profile"
+                onClick={closeDrawer}
+                className="lg:mt-4 flex items-center justify-between rounded-xl border border-status-warning-fg/25 bg-status-warning-bg p-3 hover:brightness-97 transition"
               >
-                <span>View Live Boutique</span>
-                <ExternalLink size={11} />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-status-warning-fg">
+                    Store Setup Needed
+                  </p>
+                  <p className="text-[11px] font-medium text-status-warning-fg/90">
+                    Configure your apothecary profile
+                  </p>
+                </div>
+                <ChevronRight className="size-4 shrink-0 text-status-warning-fg" aria-hidden="true" />
               </Link>
             )}
           </div>
-        ) : (
-          <Link
-            href="/seller/profile"
-            className="mt-4 p-2.5 rounded-xl flex items-center justify-between transition-all duration-300 bg-amber-50/80 border border-amber-200 hover:bg-amber-100/80"
-          >
-            <div className="truncate">
-              <p className="text-xs font-semibold text-amber-900 truncate">Store Setup Needed</p>
-              <p className="text-[10px] text-amber-700 font-medium">Click to configure store →</p>
+
+          {/* Nav Links */}
+          <nav aria-label="Seller navigation" className="flex-1 space-y-5 overflow-y-auto p-3.5">
+            <div className="space-y-1">
+              <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Seller Tools
+              </p>
+              {navItems.map((item) => {
+                const active = item.exact
+                  ? pathname === item.href
+                  : pathname === item.href || pathname.startsWith(item.href + "/");
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={closeDrawer}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "flex min-h-11 items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors",
+                      active
+                        ? "bg-primary font-semibold text-primary-foreground"
+                        : "text-text-secondary hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon
+                        className={cn("size-4", active ? "text-primary-foreground" : "text-muted-foreground")}
+                        aria-hidden="true"
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                    {typeof item.badge === "number" && item.badge > 0 && (
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums",
+                          active
+                            ? "bg-primary-foreground/20 text-primary-foreground"
+                            : "bg-status-danger-bg text-status-danger-fg",
+                        )}
+                      >
+                        {item.badge > 99 ? "99+" : item.badge}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
             </div>
-            <ChevronRight className="w-4 h-4 text-amber-700 shrink-0" />
-          </Link>
-        )}
-      </div>
 
-      {/* Nav Links */}
-      <nav className="flex-1 p-4 space-y-4 overflow-y-auto">
-        <div className="space-y-1">
-          <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#8C8C85]">
-            Seller Tools
-          </p>
-          {navItems.map((item) => {
-            const active = pathname === item.href;
-            const Icon = item.icon;
+            <div className="space-y-1 border-t border-border-light pt-3.5">
+              <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Buyer Storefront
+              </p>
+              {marketplaceLinks.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={closeDrawer}
+                    className="flex min-h-10 items-center gap-3 rounded-xl px-3.5 py-2 text-xs font-medium text-text-secondary hover:bg-muted hover:text-foreground transition-colors"
+                  >
+                    <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
 
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-all duration-300"
-                style={{
-                  background: active ? "linear-gradient(135deg, #2D5A3D, #3D7A52)" : "transparent",
-                  color: active ? "#fff" : C.textSecondary,
-                  boxShadow: active ? "0 4px 16px rgba(45, 90, 61, 0.2)" : "none",
-                }}
-              >
-                <Icon className="w-4 h-4" style={{ color: active ? "rgba(255,255,255,0.8)" : C.textMuted }} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+          {/* Footer */}
+          <div className="space-y-1.5 border-t border-border p-3.5">
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3.5 py-2 text-left text-xs font-semibold text-status-danger-fg hover:bg-status-danger-bg transition-colors cursor-pointer"
+            >
+              <LogOut className="size-4" aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          </div>
         </div>
-
-        {/* Marketplace Explorer Links */}
-        <div className="pt-3 border-t space-y-1" style={{ borderColor: C.borderLight }}>
-          <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#8C8C85]">
-            Buyer Storefront
-          </p>
-          {marketplaceLinks.map((item) => {
-            const active = pathname === item.href;
-            const Icon = item.icon;
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-xs font-medium text-[#5A5F6B] hover:text-[#1A1D21] hover:bg-black/5 transition-colors"
-              >
-                <Icon className="w-4 h-4 text-[#8C8C85]" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* Footer / Exit */}
-      <div className="p-4 space-y-2" style={{ borderTop: `1px solid ${C.borderLight}` }}>
-        <Link
-          href="/"
-          className="flex items-center justify-between px-3.5 py-2 rounded-lg text-xs font-medium transition-colors duration-200 hover:opacity-70"
-          style={{ color: C.textSecondary }}
-        >
-          <span>Back to Marketplace</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </Link>
-        <button
-          type="button"
-          onClick={handleSignOut}
-          className="w-full flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium transition-colors duration-200 cursor-pointer hover:opacity-70"
-          style={{ color: C.primary }}
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>Sign Out</span>
-        </button>
-      </div>
-    </aside>
+      )}
+    >
+      {children}
+    </AppShell>
   );
 }

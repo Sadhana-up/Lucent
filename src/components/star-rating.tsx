@@ -1,64 +1,82 @@
 "use client";
 
-import { useState } from "react";
 import { Star } from "lucide-react";
-
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-};
+import { useState } from "react";
+import { cn } from "@/lib/utils";
 
 interface StarRatingProps {
   rating: number;
   max?: number;
   size?: number;
   interactive?: boolean;
-  onChange?: (rating: number) => void;
+  onRate?: (rating: number) => void;
+  label?: string;
 }
 
 export function StarRating({
   rating,
   max = 5,
-  size = 16,
+  size = 15,
   interactive = false,
-  onChange,
+  onRate,
+  label,
 }: StarRatingProps) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoverRating, setHoverRating] = useState(0);
+  const displayRating = interactive && hoverRating > 0 ? hoverRating : rating;
+
+  if (!interactive) {
+    return (
+      <div
+        className="inline-flex items-center gap-0.5"
+        role="img"
+        aria-label={label ?? `Rated ${rating.toFixed(1)} out of ${max} stars`}
+      >
+        {Array.from({ length: max }).map((_, i) => {
+          const filled = i + 1 <= Math.round(displayRating);
+          return (
+            <Star
+              key={i}
+              size={size}
+              aria-hidden="true"
+              className={cn(
+                filled ? "fill-warm-gold text-warm-gold" : "fill-transparent text-border-strong",
+              )}
+            />
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
-    <div className="flex items-center gap-0.5">
-      {Array.from({ length: max }).map((_, idx) => {
-        const starValue = idx + 1;
-        const filled = starValue <= Math.round(rating);
-        const hovered = hoveredIdx !== null && starValue <= hoveredIdx;
-
+    <div
+      className="inline-flex items-center gap-1"
+      role="radiogroup"
+      aria-label={label ?? "Rating"}
+      onMouseLeave={() => setHoverRating(0)}
+    >
+      {Array.from({ length: max }).map((_, i) => {
+        const starValue = i + 1;
+        const filled = starValue <= displayRating;
+        const checked = Math.round(rating) === starValue;
         return (
           <button
-            key={idx}
+            key={starValue}
             type="button"
-            disabled={!interactive}
-            onClick={() => interactive && onChange && onChange(starValue)}
-            onMouseEnter={() => interactive && setHoveredIdx(idx)}
-            onMouseLeave={() => interactive && setHoveredIdx(null)}
-            className={`${interactive ? "cursor-pointer" : "cursor-default"} transition-all duration-200 focus:outline-none`}
-            style={{
-              transform: hovered ? "scale(1.2)" : "scale(1)",
-              transition: "transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.2s ease",
-            }}
+            role="radio"
+            aria-checked={checked}
+            aria-label={`${starValue} ${starValue === 1 ? "star" : "stars"}`}
+            onClick={() => onRate?.(starValue)}
+            onMouseEnter={() => setHoverRating(starValue)}
+            className="inline-flex size-10 items-center justify-center rounded-lg transition-transform duration-150 hover:scale-105 cursor-pointer"
           >
             <Star
               size={size}
-              className={`transition-colors duration-200 ${
-                filled || hovered ? "" : ""
-              }`}
-              style={{
-                fill: filled || hovered ? (hovered ? C.primaryLight : C.primary) : "none",
-                color: filled || hovered ? (hovered ? C.primaryLight : C.primary) : C.border,
-                filter: hovered ? `drop-shadow(0 0 4px rgba(45, 90, 61, 0.3))` : "none",
-                transition: "fill 0.2s ease, color 0.2s ease, filter 0.2s ease",
-              }}
+              aria-hidden="true"
+              className={cn(
+                "transition-colors",
+                filled ? "fill-warm-gold text-warm-gold" : "fill-transparent text-border-strong",
+              )}
             />
           </button>
         );

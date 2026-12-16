@@ -1,33 +1,16 @@
 "use client";
 
-import { useState, Suspense } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { ArrowRight, CheckCircle2, Eye, EyeOff, Lock } from "lucide-react";
+import { AuthShell } from "@/components/auth-shell";
 import { Button } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/field";
+import { Spinner } from "@/components/ui/states";
 import { authClient } from "@/lib/auth-client";
-import { Leaf, Lock, Eye, EyeOff, CheckCircle, ArrowLeft } from "lucide-react";
-
-const C = {
-  primary: "#2D5A3D",
-  primaryLight: "#3D7A52",
-  primaryDark: "#1E3D2A",
-  primaryGhost: "rgba(45, 90, 61, 0.06)",
-  primaryGlow: "rgba(45, 90, 61, 0.12)",
-  primarySubtle: "rgba(45, 90, 61, 0.04)",
-  accent: "#7C6BEA",
-  accentGhost: "rgba(124, 107, 234, 0.08)",
-  bg: "#FAFBFC",
-  bgWarm: "#F5F3F0",
-  bgCard: "#FFFFFF",
-  text: "#1A1D21",
-  textSecondary: "#5A5F6B",
-  textMuted: "#9CA3AF",
-  border: "#E5E7EB",
-  borderLight: "#F0F1F3",
-};
 
 function ResetPasswordContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
 
@@ -38,30 +21,34 @@ function ResetPasswordContent() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
 
+  const passwordsMismatch =
+    Boolean(password && confirmPassword) && password !== confirmPassword;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
-    if (password !== confirmPassword) {
-      setError("Passwords don't match");
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters.");
       return;
     }
-
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters");
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
       return;
     }
 
     setLoading(true);
-
     try {
-      await authClient.resetPassword({
+      const res = await authClient.resetPassword({
         newPassword: password,
         token: token || "",
       });
+      if (res?.error) {
+        throw new Error(res.error.message || "Invalid or expired reset link.");
+      }
       setSuccess(true);
     } catch {
-      setError("Invalid or expired reset link. Please try again.");
+      setError("Invalid or expired reset link. Please request a new one.");
     } finally {
       setLoading(false);
     }
@@ -69,292 +56,162 @@ function ResetPasswordContent() {
 
   if (success) {
     return (
-      <div className="w-full max-w-5xl mx-auto flex min-h-[500px] rounded-2xl overflow-hidden animate-fade-in-up" style={{ background: C.bgCard, border: `1px solid ${C.borderLight}`, boxShadow: "0 25px 50px -12px rgba(0,0,0,0.08)" }}>
-        {/* Left branding panel */}
-        <div className="hidden lg:flex lg:w-[45%] relative overflow-hidden" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-          <div className="absolute inset-0" style={{ background: "radial-gradient(circle at 20% 80%, rgba(124,107,234,0.15) 0%, transparent 50%), radial-gradient(circle at 80% 20%, rgba(255,255,255,0.1) 0%, transparent 50%)" }} />
-          <div className="absolute w-64 h-64 rounded-full opacity-20 animate-float" style={{ background: "rgba(124,107,234,0.3)", top: "10%", left: "10%", filter: "blur(60px)" }} />
-          <div className="absolute w-48 h-48 rounded-full opacity-15 animate-float-delayed" style={{ background: "rgba(255,255,255,0.2)", bottom: "15%", right: "10%", filter: "blur(50px)" }} />
-          <div className="absolute w-16 h-16 rounded-2xl animate-float-rotate" style={{ background: "rgba(255,255,255,0.1)", top: "20%", right: "20%", border: "1px solid rgba(255,255,255,0.15)" }} />
-          <div className="absolute w-12 h-12 rounded-xl animate-float-rotate-delayed" style={{ background: "rgba(124,107,234,0.15)", bottom: "25%", left: "15%", border: "1px solid rgba(255,255,255,0.1)" }} />
-
-          <div className="relative z-10 flex flex-col justify-between p-10 text-white">
-            <Link href="/" className="inline-flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "rgba(255,255,255,0.15)", backdropFilter: "blur(8px)" }}>
-                <Leaf size={18} className="text-white" />
-              </div>
-              <span className="text-xl font-semibold tracking-tight text-white">Lucent</span>
-            </Link>
-            <div>
-              <h2 className="text-3xl font-semibold tracking-tight leading-tight mb-4">
-                You&apos;re all set!
-              </h2>
-              <p className="text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.8)" }}>
-                Your password has been updated. Sign in to continue your skincare journey.
-              </p>
-            </div>
+      <AuthShell
+        asideHeadline="Your password has been updated."
+        asideBody="You can now sign in to your Lucent account with your new credentials."
+        title="Password updated"
+        subtitle="Your account credentials have been changed"
+      >
+        <div className="rounded-2xl border border-border bg-muted/40 p-6 text-center space-y-4">
+          <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-status-success-bg text-primary">
+            <CheckCircle2 className="size-7" aria-hidden="true" />
           </div>
+          <p className="text-sm text-text-secondary">
+            Your password has been reset successfully.
+          </p>
+          <Button href="/sign-in" className="w-full">
+            Sign in now
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </Button>
         </div>
-
-        {/* Right form panel */}
-        <div className="w-full lg:w-[55%] flex items-center justify-center p-8" style={{ background: C.bgCard }}>
-          <div className="w-full max-w-md text-center">
-            <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-6 animate-success-pop" style={{ background: C.primaryGhost }}>
-              <CheckCircle size={32} style={{ color: C.primary }} />
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight mb-2" style={{ color: C.text }}>
-              Password reset successful
-            </h1>
-            <p className="text-sm mb-6" style={{ color: C.textSecondary }}>
-              Your password has been updated. You can now sign in with your new password.
-            </p>
-            <Button
-              className="rounded-xl h-11 magnetic-btn"
-              style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}
-              onClick={() => router.push("/sign-in")}
-            >
-              Sign in
-              <ArrowLeft size={16} className="ml-2 rotate-180" />
-            </Button>
-          </div>
-        </div>
-      </div>
+      </AuthShell>
     );
   }
 
   if (!token) {
     return (
-      <div className="w-full max-w-5xl mx-auto flex min-h-[500px] rounded-2xl overflow-hidden animate-fade-in-up" style={{ background: C.bgCard, border: `1px solid ${C.borderLight}`, boxShadow: "0 25px 50px -12px rgba(0,0,0,0.08)" }}>
-        {/* Left branding panel */}
-        <div className="hidden lg:flex lg:w-[45%] relative overflow-hidden" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-          <div className="absolute inset-0" style={{ background: "radial-gradient(circle at 20% 80%, rgba(124,107,234,0.15) 0%, transparent 50%), radial-gradient(circle at 80% 20%, rgba(255,255,255,0.1) 0%, transparent 50%)" }} />
-          <div className="absolute w-64 h-64 rounded-full opacity-20 animate-float" style={{ background: "rgba(124,107,234,0.3)", top: "10%", left: "10%", filter: "blur(60px)" }} />
-          <div className="absolute w-48 h-48 rounded-full opacity-15 animate-float-delayed" style={{ background: "rgba(255,255,255,0.2)", bottom: "15%", right: "10%", filter: "blur(50px)" }} />
-          <div className="absolute w-16 h-16 rounded-2xl animate-float-rotate" style={{ background: "rgba(255,255,255,0.1)", top: "20%", right: "20%", border: "1px solid rgba(255,255,255,0.15)" }} />
-          <div className="absolute w-12 h-12 rounded-xl animate-float-rotate-delayed" style={{ background: "rgba(124,107,234,0.15)", bottom: "25%", left: "15%", border: "1px solid rgba(255,255,255,0.1)" }} />
-
-          <div className="relative z-10 flex flex-col justify-between p-10 text-white">
-            <Link href="/" className="inline-flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "rgba(255,255,255,0.15)", backdropFilter: "blur(8px)" }}>
-                <Leaf size={18} className="text-white" />
-              </div>
-              <span className="text-xl font-semibold tracking-tight text-white">Lucent</span>
-            </Link>
-            <div>
-              <h2 className="text-3xl font-semibold tracking-tight leading-tight mb-4">
-                Something<br />went wrong
-              </h2>
-              <p className="text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.8)" }}>
-                This password reset link is invalid or has expired. Request a new one to continue.
-              </p>
-            </div>
+      <AuthShell
+        asideHeadline="Reset link expired or missing."
+        asideBody="Password reset tokens expire quickly for your protection. Request a fresh link to continue."
+        title="Invalid reset link"
+        subtitle="This password reset link is invalid or has expired"
+      >
+        <div className="rounded-2xl border border-status-danger-fg/25 bg-status-danger-bg/60 p-6 text-center space-y-4">
+          <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-status-danger-bg text-status-danger-fg">
+            <Lock className="size-6" aria-hidden="true" />
           </div>
+          <p className="text-sm text-text-secondary">
+            Request a fresh password reset email to verify your account.
+          </p>
+          <Button href="/forgot-password" variant="outline" className="w-full">
+            Request a new link
+          </Button>
         </div>
-
-        {/* Right form panel */}
-        <div className="w-full lg:w-[55%] flex items-center justify-center p-8" style={{ background: C.bgCard }}>
-          <div className="w-full max-w-md text-center">
-            <div
-              className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-6"
-              style={{ background: "rgba(181, 74, 74, 0.08)" }}
-            >
-              <Lock size={32} style={{ color: "#b54a4a" }} />
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight mb-2" style={{ color: C.text }}>
-              Invalid reset link
-            </h1>
-            <p className="text-sm mb-6" style={{ color: C.textSecondary }}>
-              This password reset link is invalid or has expired.
-            </p>
-            <Link href="/forgot-password">
-              <Button
-                variant="outline"
-                className="rounded-xl h-11"
-                style={{ borderColor: C.border, color: C.text }}
-              >
-                Request a new link
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </div>
+      </AuthShell>
     );
   }
 
   return (
-    <div className="w-full max-w-5xl mx-auto flex min-h-[580px] rounded-2xl overflow-hidden animate-fade-in-up" style={{ background: C.bgCard, border: `1px solid ${C.borderLight}`, boxShadow: "0 25px 50px -12px rgba(0,0,0,0.08)" }}>
-      {/* Left branding panel */}
-      <div className="hidden lg:flex lg:w-[45%] relative overflow-hidden" style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}>
-        <div className="absolute inset-0" style={{ background: "radial-gradient(circle at 20% 80%, rgba(124,107,234,0.15) 0%, transparent 50%), radial-gradient(circle at 80% 20%, rgba(255,255,255,0.1) 0%, transparent 50%)" }} />
-        <div className="absolute w-64 h-64 rounded-full opacity-20 animate-float" style={{ background: "rgba(124,107,234,0.3)", top: "10%", left: "10%", filter: "blur(60px)" }} />
-        <div className="absolute w-48 h-48 rounded-full opacity-15 animate-float-delayed" style={{ background: "rgba(255,255,255,0.2)", bottom: "15%", right: "10%", filter: "blur(50px)" }} />
-        <div className="absolute w-32 h-32 rounded-full opacity-10 animate-float-slow" style={{ background: "rgba(124,107,234,0.2)", top: "50%", left: "50%", filter: "blur(40px)" }} />
-        <div className="absolute w-16 h-16 rounded-2xl animate-float-rotate" style={{ background: "rgba(255,255,255,0.1)", top: "20%", right: "20%", border: "1px solid rgba(255,255,255,0.15)" }} />
-        <div className="absolute w-12 h-12 rounded-xl animate-float-rotate-delayed" style={{ background: "rgba(124,107,234,0.15)", bottom: "25%", left: "15%", border: "1px solid rgba(255,255,255,0.1)" }} />
-        <div className="absolute w-10 h-10 rounded-full animate-float-rotate-slow" style={{ background: "rgba(255,255,255,0.08)", top: "60%", right: "30%", border: "1px solid rgba(255,255,255,0.1)" }} />
-
-        <div className="relative z-10 flex flex-col justify-between p-10 text-white">
-          <Link href="/" className="inline-flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "rgba(255,255,255,0.15)", backdropFilter: "blur(8px)" }}>
-              <Leaf size={18} className="text-white" />
-            </div>
-            <span className="text-xl font-semibold tracking-tight text-white">Lucent</span>
-          </Link>
-
-          <div>
-            <h2 className="text-3xl font-semibold tracking-tight leading-tight mb-4">
-              Almost there,<br />create your new<br />password
-            </h2>
-            <p className="text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.8)" }}>
-              Make sure it&apos;s strong and unique. A mix of letters, numbers, and symbols works best.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="flex -space-x-2">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="w-8 h-8 rounded-full border-2 border-white/20" style={{ background: `rgba(255,255,255,${0.15 + i * 0.05})` }} />
-              ))}
-            </div>
-            <p className="text-xs" style={{ color: "rgba(255,255,255,0.7)" }}>Your data is encrypted & secure</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Right form panel */}
-      <div className="w-full lg:w-[55%] flex items-center justify-center p-8" style={{ background: C.bgCard }}>
-        <div className="w-full max-w-md">
-          <div className="text-center mb-8 lg:hidden">
-            <Link href="/" className="inline-flex items-center gap-2.5 mb-6">
-              <div
-                className="w-10 h-10 rounded-xl flex items-center justify-center transition-shadow duration-300 hover:shadow-[0_0_20px_rgba(45,90,61,0.2)]"
-                style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)" }}
+    <AuthShell
+      asideHeadline="Choose a strong new password."
+      asideBody="Use at least 8 characters combining letters, numbers, or symbols."
+      title="Set new password"
+      subtitle="Create a new password for your Lucent account"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Field label="New Password" required hint="Minimum 8 characters.">
+          {({ id, describedBy }) => (
+            <div className="relative">
+              <Lock
+                className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-text-muted"
+                aria-hidden="true"
+              />
+              <Input
+                id={id}
+                aria-describedby={describedBy}
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                required
+                minLength={8}
+                placeholder="Min. 8 characters"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="pl-10 pr-11"
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground cursor-pointer"
               >
-                <Leaf size={18} className="text-white" />
-              </div>
-              <span className="text-xl font-semibold tracking-tight" style={{ color: C.text }}>
-                Lucent
-              </span>
-            </Link>
-          </div>
-
-          <div className="text-center mb-8">
-            <h1 className="text-2xl font-semibold tracking-tight" style={{ color: C.text }}>
-              Set new password
-            </h1>
-            <p className="text-sm mt-2" style={{ color: C.textSecondary }}>
-              Choose a strong password for your account
-            </p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium" style={{ color: C.text }} htmlFor="password">
-                New password
-              </label>
-              <div className="relative">
-                <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2" style={{ color: C.textMuted }} />
-                <input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={8}
-                  className="w-full pl-10 pr-12 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                  style={{
-                    border: `1px solid ${C.border}`,
-                    background: C.bg,
-                    color: C.text,
-                  }}
-                  placeholder="Min. 8 characters"
-                />
-                <button
-                  type="button"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 transition-colors"
-                  style={{ color: C.textMuted }}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
+                {showPassword ? (
+                  <EyeOff className="size-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="size-4" aria-hidden="true" />
+                )}
+              </button>
             </div>
+          )}
+        </Field>
 
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium" style={{ color: C.text }} htmlFor="confirmPassword">
-                Confirm password
-              </label>
-              <div className="relative">
-                <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2" style={{ color: C.textMuted }} />
-                <input
-                  id="confirmPassword"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  required
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl text-sm outline-none transition-all duration-300 input-focus-glow"
-                  style={{
-                    border: `1px solid ${C.border}`,
-                    background: C.bg,
-                    color: C.text,
-                  }}
-                  placeholder="Confirm your password"
-                />
-              </div>
-              {password && confirmPassword && password !== confirmPassword && (
-                <p className="text-xs mt-1 animate-fade-in" style={{ color: "#b54a4a" }}>
-                  Passwords don&apos;t match
-                </p>
-              )}
+        <Field
+          label="Confirm Password"
+          required
+          error={passwordsMismatch ? "Passwords do not match." : undefined}
+        >
+          {({ id, describedBy, invalid }) => (
+            <div className="relative">
+              <Lock
+                className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-text-muted"
+                aria-hidden="true"
+              />
+              <Input
+                id={id}
+                aria-describedby={describedBy}
+                aria-invalid={invalid || undefined}
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                required
+                placeholder="Confirm your password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="pl-10"
+              />
             </div>
+          )}
+        </Field>
 
-            {error && (
-              <div className="px-3 py-2 rounded-xl text-sm animate-fade-in" style={{ background: "rgba(181, 74, 74, 0.08)", color: "#b54a4a" }}>
-                {error}
-              </div>
-            )}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-status-danger-fg/25 bg-status-danger-bg px-3.5 py-2.5 text-xs font-medium text-status-danger-fg"
+          >
+            {error}
+          </div>
+        )}
 
-            <Button
-              type="submit"
-              disabled={loading || !password || !confirmPassword || password !== confirmPassword}
-              className="w-full text-sm font-semibold mt-2 rounded-xl h-11 magnetic-btn"
-              style={{ background: "linear-gradient(135deg, #2D5A3D, #3D7A52)", color: "#fff" }}
-            >
-              {loading ? (
-                <span className="flex items-center gap-2">
-                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Resetting...
-                </span>
-              ) : "Reset password"}
-            </Button>
-          </form>
+        <Button
+          type="submit"
+          loading={loading}
+          disabled={loading || !password || !confirmPassword || passwordsMismatch}
+          className="w-full"
+        >
+          {loading ? "Updating password…" : "Reset password"}
+        </Button>
+      </form>
 
-          <p className="text-center text-sm mt-6" style={{ color: C.textSecondary }}>
-            <Link href="/sign-in" className="font-semibold transition-colors duration-200 hover:opacity-70" style={{ color: C.primary }}>
-              Back to sign in
-            </Link>
-          </p>
-        </div>
-      </div>
-    </div>
+      <p className="mt-6 text-center text-sm text-text-secondary">
+        <Link
+          href="/sign-in"
+          className="font-semibold text-primary hover:underline"
+        >
+          Back to sign in
+        </Link>
+      </p>
+    </AuthShell>
   );
 }
 
 export default function ResetPasswordPage() {
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 gradient-mesh" style={{ background: C.bg }}>
-      <Suspense
-        fallback={
-          <div className="w-full max-w-md text-center p-8">
-            <div className="w-8 h-8 border-4 rounded-full animate-spin mx-auto" style={{ borderColor: C.border, borderTopColor: C.primary }} />
-          </div>
-        }
-      >
-        <ResetPasswordContent />
-      </Suspense>
-    </div>
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-background">
+          <Spinner label="Loading password reset" size="lg" />
+        </div>
+      }
+    >
+      <ResetPasswordContent />
+    </Suspense>
   );
 }
