@@ -45,7 +45,7 @@ Call the `search_products` tool with any combination of these parameters:
 
 The tool returns a list of matching products with:
 - Product ID, title, slug, and description
-- Price and discount price
+- Price and discount price in Nepalese Rupees (NPR); display as `NPR 1,250` — never use `₹`, `Rs`, `INR`, `$`, `£`, `.00` decimals, or convert currencies
 - Skin type and skin concerns
 - Ingredients and usage instructions
 - Stock status

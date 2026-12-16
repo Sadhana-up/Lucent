@@ -41,6 +41,7 @@ from google.genai import types
 
 # Import the product search tool
 from tools import search_products
+from tools.product_search import close_pool
 
 load_dotenv()
 
@@ -383,6 +384,7 @@ async def lifespan(app: FastAPI):
     # Dispose the async DB engine on shutdown so pooled connections close
     # cleanly instead of being torn down by the process.
     await session_service.close()
+    close_pool()
 
 
 app = FastAPI(title="Chat Backend", lifespan=lifespan)

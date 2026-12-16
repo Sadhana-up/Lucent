@@ -46,6 +46,7 @@ database based on skin concerns, skin type, ingredients, and other criteria.
    - `query`: general search terms if needed
 4. **Present the results** to the user with product names, prices, and why each product fits their needs
 5. **Include product URLs** so users can click through to the product detail page. The `product_url` field from the tool is already a relative path (e.g. `/shop/slug`). Use it EXACTLY as returned — do NOT prepend any domain or hostname. Write links as `[Product Name](/shop/slug)` not `[Product Name](https://domain/shop/slug)`.
+6. **Currency:** All prices are Nepalese Rupees (currency code `NPR`). Match the Lucent storefront: write whole-rupee prices as `NPR 990`, `NPR 1,550` (no `.00` decimals). Never use `₹`, `₨`, `Rs`, `INR`, `$`, `£`, or any other symbol/currency; never convert prices.
 
 ### Example workflow:
 - User sends photo showing acne and oily skin
