@@ -6,11 +6,16 @@ import {
 } from '../../components/lucent/ui';
 import { useBallNav } from '../../components/lucent/transition';
 import { C, F } from '../../components/lucent/theme';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { authClient } from '../../lib/auth-client';
 import { isAppleSignInAvailable, signInWithApple } from '../../lib/apple-auth';
+import { safeNext } from '../../components/lucent/require-auth';
 
 export default function SignIn() {
   const nav = useBallNav();
+  const router = useRouter();
+  const params = useLocalSearchParams<{ next?: string }>();
+  const next = safeNext(params.next);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -22,6 +27,10 @@ export default function SignIn() {
   }, []);
 
   const emailOk = /^\S+@\S+\.\S+$/.test(email.trim());
+  const finishAuth = () => {
+    if (next) router.replace(next as never);
+    else nav.replace('/(app)/home', { dir: 1 });
+  };
 
   const submit = async () => {
     if (loading) return;
@@ -32,49 +41,63 @@ export default function SignIn() {
     }
 
     setLoading(true);
-    const { error } = await authClient.signIn.email({
-      email: email.trim(),
-      password,
-    });
-    setLoading(false);
-
-    if (error) {
-      setError(error.message ?? 'Invalid email or password');
-      return;
+    try {
+      const { error } = await authClient.signIn.email({
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setError(error.message ?? 'Invalid email or password');
+        return;
+      }
+      setLoading(false);
+      finishAuth();
+    } catch {
+      setError('Could not sign in. Check your connection and try again.');
+    } finally {
+      setLoading(false);
     }
-    nav.replace('/(app)/home', { dir: 1 });
   };
 
   const google = async () => {
     if (loading) return;
     setError('');
     setLoading(true);
-    const { error } = await authClient.signIn.social({
-      provider: 'google',
-      callbackURL: 'lucent://',
-    });
-    setLoading(false);
-
-    if (error) {
-      setError(error.message ?? 'Google sign-in failed. Please try again.');
-      return;
+    try {
+      const { error } = await authClient.signIn.social({
+        provider: 'google',
+        callbackURL: 'lucent://',
+      });
+      if (error) {
+        setError(error.message ?? 'Google sign-in failed. Please try again.');
+        return;
+      }
+      // On native, signIn.social does not navigate for you.
+      finishAuth();
+    } catch {
+      setError('Google sign-in failed. Please try again.');
+    } finally {
+      setLoading(false);
     }
-    // On native, signIn.social does not navigate for you.
-    nav.replace('/(app)/home', { dir: 1 });
   };
 
   const apple = async () => {
     if (loading) return;
     setError('');
     setLoading(true);
-    const result = await signInWithApple();
-    setLoading(false);
-    if (result.error) {
-      setError(result.error);
-      return;
+    try {
+      const result = await signInWithApple();
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      if (result.cancelled) return;
+      finishAuth();
+    } catch {
+      setError('Apple sign-in failed. Please try again.');
+    } finally {
+      setLoading(false);
     }
-    if (result.cancelled) return;
-    nav.replace('/(app)/home', { dir: 1 });
   };
 
   return (
@@ -85,7 +108,12 @@ export default function SignIn() {
       footer={
         <AuthFooter
           lead="New to Lucent?" action="Create an account"
-          onPress={(e) => nav.replace('/(auth)/sign-up', { dir: 1, y: e.nativeEvent.pageY })}
+          onPress={(e) =>
+            nav.replace(
+              { pathname: '/(auth)/sign-up', params: next ? { next } : {} } as never,
+              { dir: 1, y: e.nativeEvent.pageY }
+            )
+          }
         />
       }
     >
