@@ -117,6 +117,7 @@ export async function PATCH(request: NextRequest) {
             ? Math.floor((new Date(banExpires).getTime() - Date.now()) / 1000)
             : undefined,
         },
+        headers: request.headers,
       });
 
       await prisma.auditLog.create({
@@ -128,7 +129,7 @@ export async function PATCH(request: NextRequest) {
         },
       });
     } else if (shouldUnban) {
-      await auth.api.unbanUser({ body: { userId } });
+      await auth.api.unbanUser({ body: { userId }, headers: request.headers });
 
       await prisma.auditLog.create({
         data: {

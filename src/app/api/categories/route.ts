@@ -12,10 +12,18 @@ const DEFAULT_CATEGORIES = [
   { name: "Exfoliants & Masks", slug: "masks-exfoliants", description: "AHA/BHA chemical exfoliants and clay masks.", sortOrder: 6 },
 ];
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    // Admins may request the full taxonomy (including disabled categories) for management.
+    let showAll = false;
+    if (request.nextUrl.searchParams.get("includeInactive") === "true") {
+      const session = await auth.api.getSession({ headers: request.headers });
+      showAll = (session?.user as { role?: string } | undefined)?.role === "admin";
+    }
+    const where = showAll ? {} : { isActive: true };
+
     let categories = await prisma.category.findMany({
-      where: { isActive: true },
+      where,
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       include: { _count: { select: { products: { where: { status: "ACTIVE", deletedAt: null } } } } },
     });
@@ -30,7 +38,7 @@ export async function GET() {
         });
       }
       categories = await prisma.category.findMany({
-        where: { isActive: true },
+        where,
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
         include: { _count: { select: { products: { where: { status: "ACTIVE", deletedAt: null } } } } },
       });

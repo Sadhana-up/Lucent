@@ -1,5 +1,6 @@
 import { createPrivateKey, sign as cryptoSign } from "crypto";
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { emailOTP, admin } from "better-auth/plugins";
 import { nextCookies } from "better-auth/next-js";
@@ -268,6 +269,45 @@ export const auth = betterAuth({
         },
       },
     },
+  },
+
+  // ── Audit hooks ────────────────────────────────────────────
+  // Every impersonation start is audited regardless of caller (web route,
+  // mobile SDK, or direct Better Auth endpoint).
+  hooks: {
+    after: createAuthMiddleware(async (ctx) => {
+      if (!ctx.path?.endsWith("/admin/impersonate-user")) return;
+      const session = (
+        ctx.context as {
+          session?: { user?: { id?: string; role?: string; name?: string; email?: string } };
+        }
+      ).session;
+      const body = ctx.body as { userId?: unknown } | undefined;
+      const targetId = typeof body?.userId === "string" ? body.userId : "";
+      const actorId = session?.user?.id;
+      if (!actorId || !targetId || actorId === targetId) return;
+      try {
+        const target = await db.user.findUnique({
+          where: { id: targetId },
+          select: { name: true, email: true, role: true },
+        });
+        await db.auditLog.create({
+          data: {
+            actorId,
+            action: "impersonate_start",
+            target: `user:${targetId}`,
+            metadata: {
+              targetName: target?.name ?? null,
+              targetEmail: target?.email ?? null,
+              targetRole: target?.role ?? null,
+              source: "auth-endpoint",
+            },
+          },
+        });
+      } catch (error) {
+        console.error("[Auth] Failed to write impersonation audit log:", error);
+      }
+    }),
   },
 
   // ── Plugins ────────────────────────────────────────────────

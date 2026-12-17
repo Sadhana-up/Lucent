@@ -107,6 +107,16 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 });
     }
 
+    if (
+      (trackingNumber !== undefined || carrier !== undefined) &&
+      ["CANCELLED", "REFUNDED"].includes(existing.status)
+    ) {
+      return NextResponse.json(
+        { error: "Tracking cannot be updated for a closed order." },
+        { status: 400 },
+      );
+    }
+
     if (status === "CANCELLED" && existing.status !== "CANCELLED") {
       const updated = await cancelOrder({
         orderId,

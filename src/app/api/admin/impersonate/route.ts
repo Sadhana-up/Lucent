@@ -55,19 +55,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await prisma.auditLog.create({
-      data: {
-        actorId: session.user.id,
-        action: "impersonate_start",
-        target: `user:${userId}`,
-        metadata: {
-          targetName: target.name,
-          targetEmail: target.email,
-          targetRole: target.role,
-        },
-      },
-    });
-
+    // Audit logging runs in the Better Auth after-hook so web and mobile
+    // impersonation share one audited code path.
     return authResponse;
   } catch (err) {
     console.error("Error starting impersonation:", err);
