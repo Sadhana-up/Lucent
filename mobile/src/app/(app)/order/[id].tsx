@@ -17,6 +17,7 @@ import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { ErrorState } from '../../../components/lucent/ui';
+import { RequireAuth } from '../../../components/lucent/require-auth';
 import { BottomSheetModal, KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { mapLink } from '../../../lib/geo';
@@ -25,7 +26,15 @@ import { Order, OrderItem } from '../../../lib/types';
 const STATUS_STEPS = ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED'];
 const TERMINAL_STATUSES = ['CANCELLED', 'RETURN_REQUESTED', 'RETURNED', 'REFUNDED'];
 
-export default function OrderDetailScreen() {
+export default function OrderDetailRoute() {
+  return (
+    <RequireAuth>
+      <OrderDetailScreen />
+    </RequireAuth>
+  );
+}
+
+function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -38,6 +47,9 @@ export default function OrderDetailScreen() {
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [returnReason, setReturnReason] = useState('');
   const [submittingReturn, setSubmittingReturn] = useState(false);
+  const [refundModalOpen, setRefundModalOpen] = useState(false);
+  const [refundReason, setRefundReason] = useState('');
+  const [submittingRefund, setSubmittingRefund] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -139,6 +151,32 @@ export default function OrderDetailScreen() {
     }
   };
 
+  const handleRequestRefund = async () => {
+    if (submittingRefund) return;
+    if (!order || !refundReason.trim()) {
+      Alert.alert('Reason Required', 'Please explain why you are requesting a refund.');
+      return;
+    }
+    setSubmittingRefund(true);
+    try {
+      const res = await api.requestRefund(order.id, refundReason.trim());
+      if (res.error) {
+        Alert.alert('Refund Request Failed', res.error);
+        return;
+      }
+      if (res.data) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setOrder(res.data);
+        setRefundModalOpen(false);
+        setRefundReason('');
+      }
+    } catch (e: any) {
+      Alert.alert('Error', e?.message || 'Failed to submit refund request.');
+    } finally {
+      setSubmittingRefund(false);
+    }
+  };
+
   if (loading) {
     return (
       <View style={[s.centerBox, { paddingTop: insets.top }]}>
@@ -175,6 +213,18 @@ export default function OrderDetailScreen() {
 
   const isTerminal = TERMINAL_STATUSES.includes(order.status);
   const currentStepIdx = isTerminal ? -1 : STATUS_STEPS.indexOf(order.status);
+  const fulfillments = order.fulfillments ?? [];
+  const canCancel =
+    !['CANCELLED', 'RETURN_REQUESTED', 'RETURNED', 'REFUNDED', 'DELIVERED'].includes(order.status) &&
+    (fulfillments.length > 0
+      ? fulfillments.every((f) => ['PENDING', 'CONFIRMED', 'PROCESSING'].includes(f.status))
+      : ['PENDING', 'CONFIRMED', 'PROCESSING'].includes(order.status));
+  const refundStatus = order.refundStatus ?? 'NONE';
+  const canRequestRefund =
+    order.paymentStatus === 'PAID' &&
+    refundStatus === 'NONE' &&
+    !['CANCELLED', 'REFUNDED'].includes(order.status);
+  const showRefundInfo = refundStatus !== 'NONE' || Boolean(order.refundReason);
 
   return (
     <View style={[s.root, { paddingTop: insets.top }]}>
@@ -282,7 +332,9 @@ export default function OrderDetailScreen() {
         <View style={s.card}>
           <Text style={s.cardSectionTitle}>FORMULATIONS ({order.items.length})</Text>
           {order.items.map((item: OrderItem) => {
-            const img = item.product?.images?.[0]?.url;
+            const img = item.imageSnapshot || item.product?.images?.[0]?.url;
+            const title = item.titleSnapshot || item.product?.title || 'Botanical formulation';
+            const unitPrice = item.priceSnapshot ?? item.price;
             return (
               <View key={item.id} style={s.itemRow}>
                 <View style={s.itemThumb}>
@@ -298,15 +350,15 @@ export default function OrderDetailScreen() {
 
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={s.itemTitle} numberOfLines={1}>
-                    {item.product?.title || 'Botanical formulation'}
+                    {title}
                   </Text>
                   <Text style={s.itemSeller}>
-                    Qty: {item.quantity} · {formatCurrency(item.price)} each
+                    Qty: {item.quantity} · {formatCurrency(unitPrice)} each
                   </Text>
                 </View>
 
                 <Text style={s.itemTotal}>
-                  {formatCurrency(item.price * item.quantity)}
+                  {formatCurrency(Number(unitPrice) * item.quantity)}
                 </Text>
               </View>
             );
@@ -314,11 +366,89 @@ export default function OrderDetailScreen() {
 
           <View style={s.divider} />
 
+          {order.subtotal != null && Number(order.subtotal) !== Number(order.totalAmount) && (
+            <>
+              <View style={s.totalRow}>
+                <Text style={s.totalLabel}>Subtotal</Text>
+                <Text style={s.totalLabel}>{formatCurrency(order.subtotal)}</Text>
+              </View>
+              {Number(order.shippingFee ?? 0) > 0 && (
+                <View style={s.totalRow}>
+                  <Text style={s.totalLabel}>Shipping</Text>
+                  <Text style={s.totalLabel}>{formatCurrency(order.shippingFee)}</Text>
+                </View>
+              )}
+              {Number(order.discount ?? 0) > 0 && (
+                <View style={s.totalRow}>
+                  <Text style={s.totalLabel}>Discount</Text>
+                  <Text style={s.totalLabel}>-{formatCurrency(order.discount)}</Text>
+                </View>
+              )}
+            </>
+          )}
           <View style={s.totalRow}>
             <Text style={s.totalLabel}>Total Amount</Text>
             <Text style={s.totalValue}>{formatCurrency(order.totalAmount)}</Text>
           </View>
         </View>
+
+        {showRefundInfo && (
+          <View style={s.card}>
+            <Text style={s.cardSectionTitle}>REFUND STATUS</Text>
+            <View style={s.refundRow}>
+              <Text style={s.addressText}>{String(refundStatus).replace('_', ' ')}</Text>
+              {order.refundAmount != null && (
+                <Text style={s.totalValue}>{formatCurrency(order.refundAmount)}</Text>
+              )}
+            </View>
+            {!!order.refundReason && (
+              <Text style={[s.notesText, { marginTop: 8 }]}>Reason: {order.refundReason}</Text>
+            )}
+            {!!order.refundedAt && (
+              <Text style={s.refundDate}>
+                Refunded {new Date(order.refundedAt).toLocaleDateString()}
+              </Text>
+            )}
+          </View>
+        )}
+
+        {/* Per-seller fulfilment & tracking */}
+        {fulfillments.length > 0 && (
+          <View style={s.card}>
+            <Text style={s.cardSectionTitle}>SHIPMENTS ({fulfillments.length})</Text>
+            {fulfillments.map((ful) => (
+              <View key={ful.id} style={s.fulfillmentRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.itemTitle}>
+                    {ful.seller?.storeName || 'Lucent apothecary'}
+                  </Text>
+                  <Text style={s.itemSeller}>{ful.status.replace('_', ' ')}</Text>
+                  {!!ful.trackingNumber && (
+                    <Text style={[s.addressText, { marginTop: 4 }]}>
+                      {ful.carrier ? `${ful.carrier}: ` : 'Tracking: '}
+                      {ful.trackingNumber}
+                    </Text>
+                  )}
+                </View>
+                <View
+                  style={[
+                    s.payBadge,
+                    ful.status === 'DELIVERED' ? s.payBadgePaid : s.payBadgeUnpaid,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      s.payBadgeText,
+                      ful.status === 'DELIVERED' ? s.payBadgeTextPaid : s.payBadgeTextUnpaid,
+                    ]}
+                  >
+                    {ful.status}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Delivery Address & Contact */}
         <View style={s.card}>
@@ -352,41 +482,68 @@ export default function OrderDetailScreen() {
             </View>
           ) : null}
 
-          {!!order.trackingNumber && (
+          {!!order.trackingNumber && fulfillments.length === 0 && (
             <View style={[s.addressRow, { marginTop: 10 }]}>
               <Feather name="truck" size={16} color={C.sage} />
               <Text style={s.addressText}>
-                {order.trackingCarrier ? `${order.trackingCarrier}: ` : 'Tracking: '}
+                {order.trackingCarrier || order.carrier
+                  ? `${order.trackingCarrier || order.carrier}: `
+                  : 'Tracking: '}
                 {order.trackingNumber}
               </Text>
             </View>
           )}
         </View>
 
-        {/* Customer Cancellation / Return Options */}
-        {order.status === 'PENDING' && (
-          <Pressable
-            style={s.cancelBtn}
-            disabled={cancelling}
-            onPress={handleCancelOrder}
-          >
-            {cancelling ? (
-              <ActivityIndicator color={C.danger} />
-            ) : (
-              <Text style={s.cancelBtnText}>Cancel This Order</Text>
-            )}
-          </Pressable>
+        {/* Order activity timeline */}
+        {order.events && order.events.length > 0 && (
+          <View style={s.card}>
+            <Text style={s.cardSectionTitle}>ACTIVITY</Text>
+            {[...order.events].reverse().slice(0, 8).map((ev) => (
+              <View key={ev.id} style={s.eventRow}>
+                <View style={s.eventDot} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.eventLabel}>
+                    {String(ev.event || ev.status || 'update')
+                      .replace(/[_-]+/g, ' ')
+                      .toLowerCase()}
+                  </Text>
+                  {!!ev.note && <Text style={s.eventNote}>{ev.note}</Text>}
+                  <Text style={s.eventTime}>
+                    {new Date(ev.createdAt).toLocaleString()}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
         )}
 
-        {order.status === 'DELIVERED' && (
-          <Pressable
-            style={s.returnBtn}
-            onPress={() => setReturnModalOpen(true)}
-          >
-            <Feather name="rotate-ccw" size={15} color={C.ink} />
-            <Text style={s.returnBtnText}>Request a Return</Text>
-          </Pressable>
-        )}
+        {/* Customer actions: cancel / return / refund */}
+        <View style={{ gap: 10 }}>
+          {canCancel && (
+            <Pressable style={s.cancelBtn} disabled={cancelling} onPress={handleCancelOrder}>
+              {cancelling ? (
+                <ActivityIndicator color={C.danger} />
+              ) : (
+                <Text style={s.cancelBtnText}>Cancel This Order</Text>
+              )}
+            </Pressable>
+          )}
+
+          {order.status === 'DELIVERED' && (
+            <Pressable style={s.returnBtn} onPress={() => setReturnModalOpen(true)}>
+              <Feather name="rotate-ccw" size={15} color={C.ink} />
+              <Text style={s.returnBtnText}>Request a Return</Text>
+            </Pressable>
+          )}
+
+          {canRequestRefund && (
+            <Pressable style={s.returnBtn} onPress={() => setRefundModalOpen(true)}>
+              <Feather name="credit-card" size={15} color={C.ink} />
+              <Text style={s.returnBtnText}>Request a Refund</Text>
+            </Pressable>
+          )}
+        </View>
       </ScrollView>
 
       <BottomSheetModal
@@ -421,6 +578,44 @@ export default function OrderDetailScreen() {
             <ActivityIndicator color="#FFFFFF" />
           ) : (
             <Text style={s.submitReturnText}>Submit Return Request</Text>
+          )}
+        </Pressable>
+      </BottomSheetModal>
+
+      <BottomSheetModal
+        visible={refundModalOpen}
+        onClose={() => setRefundModalOpen(false)}
+        contentStyle={s.modalCard}
+      >
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Request Refund</Text>
+          <Pressable onPress={() => setRefundModalOpen(false)} hitSlop={12}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
+        </View>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.modalSub}>
+            Tell us why you are requesting a refund for this paid order:
+          </Text>
+          <TextInput
+            style={s.returnInput}
+            multiline
+            numberOfLines={3}
+            placeholder="e.g. Order never arrived, duplicate payment..."
+            placeholderTextColor="#9EA3AF"
+            value={refundReason}
+            onChangeText={setRefundReason}
+          />
+        </KeyboardAwareScrollView>
+        <Pressable
+          style={[s.submitReturnBtn, submittingRefund && { opacity: 0.7 }]}
+          disabled={submittingRefund}
+          onPress={handleRequestRefund}
+        >
+          {submittingRefund ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={s.submitReturnText}>Submit Refund Request</Text>
           )}
         </Pressable>
       </BottomSheetModal>
@@ -780,5 +975,56 @@ const s = StyleSheet.create({
     fontFamily: F.sans,
     fontSize: 13,
     fontWeight: '600',
+  },
+  refundRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  refundDate: {
+    fontFamily: F.sansRegular,
+    fontSize: 11.5,
+    color: C.muted,
+    marginTop: 6,
+  },
+  fulfillmentRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3EFEA',
+  },
+  eventRow: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingVertical: 8,
+  },
+  eventDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: C.sageLt,
+    marginTop: 5,
+  },
+  eventLabel: {
+    fontFamily: F.sans,
+    fontSize: 12.5,
+    color: C.ink,
+    fontWeight: '600',
+    textTransform: 'capitalize',
+  },
+  eventNote: {
+    fontFamily: F.sansRegular,
+    fontSize: 12,
+    color: C.ink2,
+    marginTop: 2,
+  },
+  eventTime: {
+    fontFamily: F.sansRegular,
+    fontSize: 10.5,
+    color: C.muted,
+    marginTop: 2,
   },
 });

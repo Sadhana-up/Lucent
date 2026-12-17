@@ -16,6 +16,7 @@ export interface CartItem {
   quantity: number;
   sellerName?: string;
   stock: number;
+  unavailableReason?: string | null;
 }
 
 interface CartContextType {
@@ -39,7 +40,9 @@ function mapServerCart(cart: ServerCart | null): CartItem[] {
   return cart.items.map((ci) => {
     const p = ci.product;
     const primaryImg = p.images?.find((img) => img.isPrimary)?.url || p.images?.[0]?.url;
-    const effectivePrice = p.discountPrice != null && p.discountPrice > 0 ? p.discountPrice : p.price;
+    const effectivePrice =
+      ci.effectivePrice ??
+      (p.discountPrice != null && p.discountPrice > 0 ? p.discountPrice : p.price);
     return {
       itemId: ci.id,
       productId: ci.productId,
@@ -51,6 +54,7 @@ function mapServerCart(cart: ServerCart | null): CartItem[] {
       quantity: ci.quantity,
       sellerName: p.seller?.storeName,
       stock: p.stock,
+      unavailableReason: ci.unavailableReason ?? null,
     };
   });
 }
@@ -62,6 +66,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [localLoaded, setLocalLoaded] = useState(false);
+  const [owner, setOwner] = useState<string | null>(null);
   const mutationVersionRef = useRef(0);
 
   const refreshCart = useCallback(async () => {
@@ -86,19 +91,35 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     if (isPending) return;
 
     let cancelled = false;
+    setLocalLoaded(false);
+    setOwner(null);
     async function initCart() {
+      // Never keep showing the previous account's (or guest) cart while the
+      // next owner's cart loads.
+      setItems([]);
       if (userId) {
         setLoading(true);
         try {
           const stored = await SecureStore.getItemAsync(CART_STORAGE_KEY);
           if (stored) {
-            const guestItems: CartItem[] = JSON.parse(stored);
-            if (Array.isArray(guestItems) && guestItems.length > 0) {
-              for (const gi of guestItems) {
-                await api.addToCart(gi.productId, gi.quantity);
-              }
+            let guestItems: CartItem[] = [];
+            try {
+              const parsed = JSON.parse(stored);
+              if (Array.isArray(parsed)) guestItems = parsed;
+            } catch {
+              guestItems = [];
             }
-            await SecureStore.deleteItemAsync(CART_STORAGE_KEY);
+            const remaining: CartItem[] = [];
+            for (const gi of guestItems) {
+              if (!gi?.productId || !gi?.quantity) continue;
+              const addRes = await api.addToCart(gi.productId, gi.quantity);
+              if (addRes.error) remaining.push(gi);
+            }
+            if (remaining.length > 0) {
+              await SecureStore.setItemAsync(CART_STORAGE_KEY, JSON.stringify(remaining));
+            } else {
+              await SecureStore.deleteItemAsync(CART_STORAGE_KEY);
+            }
           }
           const res = await api.getCart();
           if (!cancelled && res.data) {
@@ -110,18 +131,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           if (!cancelled) {
             setLoading(false);
             setLocalLoaded(true);
+            setOwner(userId);
           }
         }
       } else {
         try {
           const stored = await SecureStore.getItemAsync(CART_STORAGE_KEY);
           if (!cancelled && stored) {
-            setItems(JSON.parse(stored));
+            const parsed = JSON.parse(stored);
+            if (Array.isArray(parsed)) setItems(parsed);
           }
         } catch (err) {
           console.error('Failed to load local cart:', err);
         } finally {
-          if (!cancelled) setLocalLoaded(true);
+          if (!cancelled) {
+            setLocalLoaded(true);
+            setOwner('guest');
+          }
         }
       }
     }
@@ -132,19 +158,25 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     };
   }, [userId, isPending]);
 
-  // Persist guest cart only when signed out
+  // Persist guest cart only when signed out and the guest load has finished
   useEffect(() => {
-    if (!localLoaded || userId) return;
+    if (!localLoaded || userId || owner !== 'guest') return;
     SecureStore.setItemAsync(CART_STORAGE_KEY, JSON.stringify(items)).catch((err) =>
       console.error('Failed to save local cart:', err)
     );
-  }, [items, localLoaded, userId]);
+  }, [items, localLoaded, userId, owner]);
 
   const addToCart = (product: Product, quantity = 1) => {
+    if (product.stock <= 0) return;
     const cap = Math.min(Math.max(1, product.stock), MAX_CART_QTY);
     const primaryImg = product.images?.find((img) => img.isPrimary)?.url || product.images?.[0]?.url;
     const effectivePrice =
       product.discountPrice != null && product.discountPrice > 0 ? product.discountPrice : product.price;
+    const existingItem = items.find((i) => i.productId === product.id);
+    const currentQty = existingItem?.quantity ?? 0;
+    const targetQty = Math.min(cap, currentQty + quantity);
+    const delta = targetQty - currentQty;
+    if (delta <= 0) return;
 
     let previous: CartItem[] = [];
     setItems((prev) => {
@@ -172,7 +204,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     if (userId) {
       const version = ++mutationVersionRef.current;
-      void api.addToCart(product.id, Math.min(cap, quantity)).then((res) => {
+      void api.addToCart(product.id, delta).then((res) => {
         if (version !== mutationVersionRef.current) return;
         if (res.error) {
           setItems(previous);

@@ -19,14 +19,17 @@ import { C, F, R } from '../../../components/lucent/theme';
 import { ErrorState } from '../../../components/lucent/ui';
 import { BottomSheetModal, KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
+import { authClient } from '../../../lib/auth-client';
 import { useCart } from '../../../lib/cart-context';
-import { Product, ProductImage, Review } from '../../../lib/types';
+import { Product, ProductImage, Review, ReviewEligibility, WishlistItem } from '../../../lib/types';
 
 export default function ProductDetailScreen() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
   const { width: SCREEN_WIDTH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { data: session } = authClient.useSession();
+  const signedIn = Boolean(session?.user);
   const { addToCart, totalCount } = useCart();
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -38,6 +41,7 @@ export default function ProductDetailScreen() {
   const [addedToast, setAddedToast] = useState(false);
   const [wishlisted, setWishlisted] = useState(false);
   const [togglingWishlist, setTogglingWishlist] = useState(false);
+  const [eligibility, setEligibility] = useState<ReviewEligibility | null>(null);
 
   // Review modal
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
@@ -55,9 +59,12 @@ export default function ProductDetailScreen() {
       }
       setLoadError('');
       try {
-        const [res, wishRes] = await Promise.all([
+        const [res, reviewRes, wishRes] = await Promise.all([
           api.getProduct(slug),
-          api.getWishlist(1, 100),
+          api.getProductReviews(slug),
+          signedIn
+            ? api.getWishlist(1, 50)
+            : Promise.resolve({ data: [] as WishlistItem[], error: null }),
         ]);
         if (!alive) return;
         if (res.error) {
@@ -65,9 +72,22 @@ export default function ProductDetailScreen() {
           return;
         }
         if (res.data) {
-          setProduct(res.data);
-          if (wishRes.data) {
+          const reviewData = reviewRes.data;
+          setProduct({
+            ...res.data,
+            ...(reviewData
+              ? {
+                  reviews: reviewData.reviews,
+                  avgRating: reviewData.avgRating,
+                  reviewCount: reviewData.reviewCount,
+                }
+              : {}),
+          });
+          setEligibility(reviewData?.eligibility ?? null);
+          if (signedIn && wishRes.data) {
             setWishlisted(wishRes.data.some((w) => w.productId === res.data!.id));
+          } else {
+            setWishlisted(false);
           }
         }
       } catch (e) {
@@ -81,7 +101,12 @@ export default function ProductDetailScreen() {
     return () => {
       alive = false;
     };
-  }, [slug, reloadKey]);
+  }, [slug, reloadKey, signedIn]);
+
+  const productPath = `/(app)/product/${slug ?? ''}`;
+  const requireSignIn = () => {
+    router.push({ pathname: '/(auth)/sign-in', params: { next: productPath } } as never);
+  };
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -90,6 +115,10 @@ export default function ProductDetailScreen() {
 
   const handleToggleWishlist = async () => {
     if (!product || togglingWishlist) return;
+    if (!signedIn) {
+      requireSignIn();
+      return;
+    }
     setTogglingWishlist(true);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const prev = wishlisted;
@@ -97,11 +126,33 @@ export default function ProductDetailScreen() {
     const res = await api.toggleWishlist(product.id);
     if (res.error) {
       setWishlisted(prev);
+      if (res.status === 401) {
+        setTogglingWishlist(false);
+        requireSignIn();
+        return;
+      }
       Alert.alert('Wishlist', res.error);
     } else if (res.data) {
       setWishlisted(res.data.wishlisted);
     }
     setTogglingWishlist(false);
+  };
+
+  const openReviewModal = () => {
+    if (!signedIn) {
+      requireSignIn();
+      return;
+    }
+    if (eligibility && !eligibility.canReview) {
+      Alert.alert(
+        'Verified purchase required',
+        'Reviews are open to buyers with a paid order for this product. Once your payment is confirmed you can share your experience here.'
+      );
+      return;
+    }
+    setReviewRating(eligibility?.myReview?.rating ?? 5);
+    setReviewComment(eligibility?.myReview?.comment ?? '');
+    setReviewModalOpen(true);
   };
 
   const handleAddToCart = () => {
@@ -114,6 +165,11 @@ export default function ProductDetailScreen() {
 
   const handleSubmitReview = async () => {
     if (!product || submittingReview) return;
+    if (!signedIn) {
+      setReviewModalOpen(false);
+      requireSignIn();
+      return;
+    }
     setSubmittingReview(true);
     try {
       const res = await api.submitReview(product.slug, {
@@ -121,13 +177,33 @@ export default function ProductDetailScreen() {
         comment: reviewComment.trim() || undefined,
       });
       if (res.error) {
+        if (res.status === 401) {
+          setReviewModalOpen(false);
+          requireSignIn();
+          return;
+        }
         Alert.alert('Review Unavailable', res.error);
         return;
       }
       if (res.data) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        const updatedRes = await api.getProduct(product.slug);
-        if (updatedRes.data) setProduct(updatedRes.data);
+        const [updatedRes, reviewRes] = await Promise.all([
+          api.getProduct(product.slug),
+          api.getProductReviews(product.slug),
+        ]);
+        if (updatedRes.data) {
+          setProduct({
+            ...updatedRes.data,
+            ...(reviewRes.data
+              ? {
+                  reviews: reviewRes.data.reviews,
+                  avgRating: reviewRes.data.avgRating,
+                  reviewCount: reviewRes.data.reviewCount,
+                }
+              : {}),
+          });
+        }
+        if (reviewRes.data) setEligibility(reviewRes.data.eligibility);
         setReviewModalOpen(false);
         setReviewComment('');
       }
@@ -192,6 +268,8 @@ export default function ProductDetailScreen() {
           style={s.topBarBtn}
           onPress={goBack}
           hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
@@ -201,6 +279,8 @@ export default function ProductDetailScreen() {
             style={s.topBarBtn}
             onPress={handleToggleWishlist}
             hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={wishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
           >
             <Feather
               name="heart"
@@ -212,6 +292,8 @@ export default function ProductDetailScreen() {
             style={s.topBarBtn}
             onPress={() => router.push('/(app)/(tabs)/cart')}
             hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Open cart"
           >
             <Feather name="shopping-bag" size={20} color={C.ink} />
             {totalCount > 0 && (
@@ -411,10 +493,12 @@ export default function ProductDetailScreen() {
               <Pressable
                 style={s.writeReviewBtn}
                 hitSlop={10}
-                onPress={() => setReviewModalOpen(true)}
+                onPress={openReviewModal}
               >
                 <Feather name="edit-2" size={12} color={C.sage} />
-                <Text style={s.writeReviewText}>Add Review</Text>
+                <Text style={s.writeReviewText}>
+                  {eligibility?.myReview ? 'Edit Review' : 'Add Review'}
+                </Text>
               </Pressable>
             </View>
 
@@ -428,7 +512,15 @@ export default function ProductDetailScreen() {
                       </Text>
                     </View>
                     <View style={{ flex: 1, marginLeft: 8 }}>
-                      <Text style={s.reviewAuthor}>{rev.user?.name || 'Customer'}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={s.reviewAuthor}>{rev.user?.name || 'Customer'}</Text>
+                        {rev.isVerified && (
+                          <View style={s.verifiedReviewPill}>
+                            <Feather name="check-circle" size={9} color={C.sage} />
+                            <Text style={s.verifiedReviewText}>Verified buyer</Text>
+                          </View>
+                        )}
+                      </View>
                       <View style={s.starRow}>
                         {Array.from({ length: 5 }).map((_, i) => (
                           <Feather
@@ -555,7 +647,9 @@ export default function ProductDetailScreen() {
           {submittingReview ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={s.submitReviewText}>Submit Verification</Text>
+            <Text style={s.submitReviewText}>
+              {eligibility?.myReview ? 'Update Review' : 'Submit Review'}
+            </Text>
           )}
         </Pressable>
       </BottomSheetModal>
@@ -864,6 +958,21 @@ const s = StyleSheet.create({
     fontFamily: F.sans,
     fontSize: 12,
     color: C.ink,
+    fontWeight: '600',
+  },
+  verifiedReviewPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#EDF5EF',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  verifiedReviewText: {
+    fontFamily: F.sans,
+    fontSize: 9.5,
+    color: C.sage,
     fontWeight: '600',
   },
   starRow: {

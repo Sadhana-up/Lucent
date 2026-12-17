@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   Keyboard,
@@ -21,19 +22,21 @@ import { C, F, R } from '../../../components/lucent/theme';
 import { ErrorState, Logo } from '../../../components/lucent/ui';
 import { BottomSheetModal } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
+import { authClient } from '../../../lib/auth-client';
 import { useCart } from '../../../lib/cart-context';
 import { Category, Product, ProductImage } from '../../../lib/types';
 
 const SKIN_TYPES = [
   { id: '', label: 'All Types' },
-  { id: 'Oily', label: 'Oily' },
-  { id: 'Dry', label: 'Dry' },
-  { id: 'Combination', label: 'Combo' },
-  { id: 'Sensitive', label: 'Sensitive' },
-  { id: 'Normal', label: 'Normal' },
+  { id: 'oily', label: 'Oily' },
+  { id: 'dry', label: 'Dry' },
+  { id: 'combination', label: 'Combo' },
+  { id: 'sensitive', label: 'Sensitive' },
+  { id: 'normal', label: 'Normal' },
 ];
 
 const SORT_OPTIONS = [
+  { id: 'featured', label: 'Recommended' },
   { id: 'newest', label: 'Newest Arrivals' },
   { id: 'price_low', label: 'Price: Low to High' },
   { id: 'price_high', label: 'Price: High to Low' },
@@ -43,80 +46,123 @@ const SORT_OPTIONS = [
 export default function ShopCatalogueScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { data: session } = authClient.useSession();
+  const signedIn = Boolean(session?.user);
   const { addToCart, totalCount } = useCart();
 
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
   const [loadError, setLoadError] = useState('');
   const [unreadCount, setUnreadCount] = useState(0);
+  const requestVersion = useRef(0);
+  const PAGE_SIZE = 24;
 
   // Filters state
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [selectedSkinType, setSelectedSkinType] = useState<string>('');
   const [maxPrice, setMaxPrice] = useState<number | undefined>(undefined);
-  const [sortBy, setSortBy] = useState<string>('newest');
+  const [sortBy, setSortBy] = useState<string>('featured');
   const [filterModalOpen, setFilterModalOpen] = useState(false);
 
-  const loadData = useCallback(async () => {
-    try {
-      const [catRes, prodRes] = await Promise.all([
-        api.getCategories(),
-        api.getProducts({
-          search: search.trim() || undefined,
-          category: selectedCategory || undefined,
-          skinType: selectedSkinType || undefined,
-          maxPrice,
-        }),
-      ]);
+  const serverSort =
+    sortBy === 'price_low'
+      ? 'price_asc'
+      : sortBy === 'price_high'
+        ? 'price_desc'
+        : sortBy;
 
-      if (catRes.data) setCategories(catRes.data);
-      if (prodRes.data) {
-        const prods = [...prodRes.data];
-        if (sortBy === 'price_low') {
-          prods.sort((a, b) => a.price - b.price);
-        } else if (sortBy === 'price_high') {
-          prods.sort((a, b) => b.price - a.price);
-        } else if (sortBy === 'rating') {
-          prods.sort((a, b) => (b.avgRating || 0) - (a.avgRating || 0));
+  const loadData = useCallback(
+    async (targetPage = 1) => {
+      const version = ++requestVersion.current;
+      try {
+        const [catRes, prodRes] = await Promise.all([
+          targetPage === 1 ? api.getCategories() : Promise.resolve({ data: null, error: null }),
+          api.getProductsPage({
+            search: search.trim() || undefined,
+            category: selectedCategory || undefined,
+            skinType: selectedSkinType || undefined,
+            maxPrice,
+            sort: serverSort,
+            page: targetPage,
+            limit: PAGE_SIZE,
+          }),
+        ]);
+        if (version !== requestVersion.current) return;
+        if (catRes.data) setCategories(catRes.data);
+        if (prodRes.error) {
+          setLoadError(prodRes.error);
+        } else if (prodRes.data) {
+          setLoadError('');
+          setPage(prodRes.data.page || targetPage);
+          setTotalPages(Math.max(1, prodRes.data.totalPages || 1));
+          setProducts((prev) => {
+            if (targetPage === 1) return prodRes.data!.products;
+            const seen = new Set(prev.map((p) => p.id));
+            return [...prev, ...prodRes.data!.products.filter((p) => !seen.has(p.id))];
+          });
         }
-        setProducts(prods);
+      } catch (e) {
+        console.error('Error loading catalogue:', e);
+        if (version === requestVersion.current) {
+          setLoadError('Could not load formulations. Check your connection.');
+        }
+      } finally {
+        if (version === requestVersion.current) {
+          setLoading(false);
+          setRefreshing(false);
+          setLoadingMore(false);
+        }
       }
-      setLoadError(prodRes.error || catRes.error || '');
-    } catch (e) {
-      console.error('Error loading catalogue:', e);
-      setLoadError('Could not load formulations. Check your connection.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [search, selectedCategory, selectedSkinType, maxPrice, sortBy]);
+    },
+    [search, selectedCategory, selectedSkinType, maxPrice, serverSort],
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadData();
+      void loadData(1);
     }, 250);
     return () => clearTimeout(timer);
   }, [loadData]);
 
+  const loadMore = () => {
+    if (loading || loadingMore || refreshing || page >= totalPages) return;
+    setLoadingMore(true);
+    void loadData(page + 1);
+  };
+
   const loadUnread = useCallback(async () => {
-    const res = await api.getNotifications({ limit: 1 });
-    if (res.data) setUnreadCount(res.data.unread ?? 0);
-  }, []);
+    if (!signedIn) {
+      setUnreadCount(0);
+      setWishlistIds(new Set());
+      return;
+    }
+    const [notifRes, wishRes] = await Promise.all([
+      api.getNotifications({ limit: 1 }),
+      api.getWishlist(1, 50),
+    ]);
+    if (notifRes.data) setUnreadCount(notifRes.data.unread ?? 0);
+    if (wishRes.data) setWishlistIds(new Set(wishRes.data.map((w) => w.productId)));
+  }, [signedIn]);
 
   useFocusEffect(
     useCallback(() => {
       void loadUnread();
+      if (!signedIn) return;
       const interval = setInterval(loadUnread, 60_000);
       return () => clearInterval(interval);
-    }, [loadUnread]),
+    }, [loadUnread, signedIn]),
   );
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadData();
+    void loadData(1);
   };
 
   const handleAddToCart = (product: Product) => {
@@ -124,13 +170,48 @@ export default function ShopCatalogueScreen() {
     addToCart(product);
   };
 
+  const handleToggleWishlist = async (product: Product) => {
+    if (!signedIn) {
+      router.push({ pathname: '/(auth)/sign-in', params: { next: '/(app)/(tabs)' } } as never);
+      return;
+    }
+    const wasSaved = wishlistIds.has(product.id);
+    setWishlistIds((prev) => {
+      const next = new Set(prev);
+      if (wasSaved) next.delete(product.id);
+      else next.add(product.id);
+      return next;
+    });
+    const res = await api.toggleWishlist(product.id);
+    if (res.error) {
+      setWishlistIds((prev) => {
+        const next = new Set(prev);
+        if (wasSaved) next.add(product.id);
+        else next.delete(product.id);
+        return next;
+      });
+      if (res.status === 401) {
+        router.push({ pathname: '/(auth)/sign-in', params: { next: '/(app)/(tabs)' } } as never);
+      } else {
+        Alert.alert('Wishlist', res.error);
+      }
+    } else if (res.data) {
+      setWishlistIds((prev) => {
+        const next = new Set(prev);
+        if (res.data!.wishlisted) next.add(product.id);
+        else next.delete(product.id);
+        return next;
+      });
+    }
+  };
+
   const activeFilterCount =
-    (selectedSkinType ? 1 : 0) + (maxPrice ? 1 : 0) + (sortBy !== 'newest' ? 1 : 0);
+    (selectedSkinType ? 1 : 0) + (maxPrice ? 1 : 0) + (sortBy !== 'featured' ? 1 : 0);
 
   const resetFilters = () => {
     setSelectedSkinType('');
     setMaxPrice(undefined);
-    setSortBy('newest');
+    setSortBy('featured');
     setSelectedCategory('');
     setSearch('');
   };
@@ -169,14 +250,34 @@ export default function ShopCatalogueScreen() {
           )}
 
           <Pressable
-            style={s.addBtn}
+            style={[s.addBtn, item.stock <= 0 && { opacity: 0.45 }]}
             hitSlop={8}
+            disabled={item.stock <= 0}
+            accessibilityLabel={`Add ${item.title} to bag`}
             onPress={(e) => {
               e.stopPropagation();
               handleAddToCart(item);
             }}
           >
             <Feather name="plus" size={18} color="#FFFFFF" />
+          </Pressable>
+
+          <Pressable
+            style={s.wishBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={wishlistIds.has(item.id) ? `Remove ${item.title} from wishlist` : `Save ${item.title} to wishlist`}
+            onPress={(e) => {
+              e.stopPropagation();
+              void Haptics.selectionAsync().catch(() => {});
+              void handleToggleWishlist(item);
+            }}
+          >
+            <Feather
+              name="heart"
+              size={14}
+              color={wishlistIds.has(item.id) ? C.danger : '#8A8F98'}
+            />
           </Pressable>
         </View>
 
@@ -357,7 +458,7 @@ export default function ShopCatalogueScreen() {
           message={loadError}
           onRetry={() => {
             setLoading(true);
-            void loadData();
+            void loadData(1);
           }}
         />
       ) : (
@@ -371,6 +472,15 @@ export default function ShopCatalogueScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.5}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+                <ActivityIndicator color={C.sage} />
+              </View>
+            ) : undefined
+          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -383,10 +493,10 @@ export default function ShopCatalogueScreen() {
             selectedCategory === '' && !search ? (
               <View style={s.promoBanner}>
                 <View style={{ flex: 1 }}>
-                  <Text style={s.promoEyebrow}>VERIFIED BOTANICALS</Text>
-                  <Text style={s.promoTitle}>Formulated for Himalayan Climates</Text>
+                  <Text style={s.promoEyebrow}>VERIFIED APOTHECARIES</Text>
+                  <Text style={s.promoTitle}>Shop Nepal’s Local Formulations</Text>
                   <Text style={s.promoSub}>
-                    Pure, non-comedogenic skincare from Nepal’s certified cosmetic artisans.
+                    Browse products from verified Nepali apothecaries with real buyer ratings and reviews.
                   </Text>
                 </View>
                 <View style={s.promoTag}>
@@ -756,6 +866,17 @@ const s = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.2,
     shadowRadius: 2,
+  },
+  wishBtn: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardBody: {
     padding: 10,

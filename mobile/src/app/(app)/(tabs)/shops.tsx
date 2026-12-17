@@ -40,7 +40,6 @@ export default function ShopsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
-  const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('');
   const [sortOption, setSortOption] = useState<SortOption>('featured');
 
@@ -48,7 +47,6 @@ export default function ShopsScreen() {
     try {
       const res = await api.getShops({
         search: search.trim() || undefined,
-        verified: verifiedOnly || undefined,
         category: selectedCategory || undefined,
         sort: sortOption === 'products' ? undefined : sortOption,
       });
@@ -63,7 +61,7 @@ export default function ShopsScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [search, verifiedOnly, selectedCategory, sortOption]);
+  }, [search, selectedCategory, sortOption]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -74,7 +72,7 @@ export default function ShopsScreen() {
 
   useEffect(() => {
     api.getCategories().then((res) => {
-      if (res.data) setCategories(res.data.filter((c) => !c.isDisabled));
+      if (res.data) setCategories(res.data.filter((c) => c.isActive !== false));
     });
   }, []);
 
@@ -82,11 +80,11 @@ export default function ShopsScreen() {
     ? [...shops].sort((a, b) => (b._count?.products || 0) - (a._count?.products || 0))
     : shops;
 
-  const hasFilters = !!search || verifiedOnly || !!selectedCategory || sortOption !== 'featured';
+  // The directory only lists admin-verified stores.
+  const hasFilters = !!search || !!selectedCategory || sortOption !== 'featured';
 
   const clearFilters = () => {
     setSearch('');
-    setVerifiedOnly(false);
     setSelectedCategory('');
     setSortOption('featured');
   };
@@ -229,23 +227,12 @@ export default function ShopsScreen() {
           )}
         </View>
 
-        <Pressable
-          style={[s.toggleBtn, verifiedOnly && s.toggleBtnActive]}
-          onPress={() => setVerifiedOnly(!verifiedOnly)}
-          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-        >
-          <Feather
-            name="check-circle"
-            size={14}
-            color={verifiedOnly ? '#FFFFFF' : C.sage}
-          />
-          <Text
-            style={[s.toggleBtnText, verifiedOnly && s.toggleBtnTextActive]}
-            numberOfLines={1}
-          >
+        <View style={[s.toggleBtn, s.toggleBtnActive]} accessibilityLabel="All stores are verified">
+          <Feather name="check-circle" size={14} color="#FFFFFF" />
+          <Text style={[s.toggleBtnText, s.toggleBtnTextActive]} numberOfLines={1}>
             Verified
           </Text>
-        </Pressable>
+        </View>
       </View>
 
       {/* Category + sort filters */}

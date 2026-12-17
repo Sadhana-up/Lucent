@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -27,11 +29,14 @@ import {
 } from '../../../lib/geo';
 import { useCart } from '../../../lib/cart-context';
 import { CartItem } from '../../../lib/cart-context';
+import { authClient } from '../../../lib/auth-client';
+import { SavedAddress } from '../../../lib/types';
 
 export default function CartScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { items, updateQuantity, removeFromCart, clearCart, subtotal, totalCount } = useCart();
+  const { data: session } = authClient.useSession();
+  const { items, updateQuantity, removeFromCart, clearCart, subtotal, totalCount, loading: cartLoading } = useCart();
 
   // Checkout modal
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -52,7 +57,14 @@ export default function CartScreen() {
   const [locating, setLocating] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const reverseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedAddressReqRef = useRef(0);
 
+  // Saved address book
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [saveToAddressBook, setSaveToAddressBook] = useState(true);
+
+  const hasUnavailableItems = items.some((i) => Boolean(i.unavailableReason));
   const grandTotal = subtotal;
 
   // The pin is the source of truth: mirror its address like the web checkout.
@@ -66,6 +78,8 @@ export default function CartScreen() {
       setErrorMessage('Please choose a delivery location inside Nepal.');
       return;
     }
+    savedAddressReqRef.current++;
+    setSelectedAddressId(null);
     setErrorMessage('');
     setDeliveryLocation((prev) => ({
       latitude,
@@ -132,6 +146,51 @@ export default function CartScreen() {
     }
   };
 
+  // Stop pending debounce / reverse-geocode work if checkout closes or unmounts.
+  useEffect(() => {
+    return () => {
+      if (reverseTimer.current) clearTimeout(reverseTimer.current);
+    };
+  }, []);
+
+  const applySavedAddress = async (addr: SavedAddress) => {
+    const reqId = ++savedAddressReqRef.current;
+    if (reverseTimer.current) clearTimeout(reverseTimer.current);
+    setSelectedAddressId(addr.id);
+    setAddress([addr.address, addr.city, addr.state, addr.postalCode].filter(Boolean).join(', '));
+    setPhone(addr.phone);
+    setErrorMessage('');
+
+    if (
+      addr.latitude != null &&
+      addr.longitude != null &&
+      isWithinNepal(addr.latitude, addr.longitude)
+    ) {
+      setDeliveryLocation({
+        latitude: addr.latitude,
+        longitude: addr.longitude,
+        address: addr.address,
+        city: addr.city,
+        state: addr.state ?? '',
+        postalCode: addr.postalCode ?? '',
+        displayName: [addr.address, addr.city].filter(Boolean).join(', '),
+      });
+      return;
+    }
+
+    setDeliveryLocation(null);
+    setErrorMessage('Locating saved address on the map…');
+    const { data } = await api.geocode(`${addr.address}, ${addr.city}`);
+    if (reqId !== savedAddressReqRef.current) return;
+    const first = data?.results?.[0];
+    if (first && isWithinNepal(first.latitude, first.longitude)) {
+      setDeliveryLocation(geocodeToDeliveryLocation(first));
+      setErrorMessage('');
+    } else {
+      setErrorMessage('Could not locate this saved address. Pin it on the map manually.');
+    }
+  };
+
   // Reuse the last pinned location when checkout opens; otherwise locate the buyer.
   useEffect(() => {
     if (!checkoutOpen) return;
@@ -145,6 +204,9 @@ export default function CartScreen() {
       } else if (!deliveryLocation) {
         void locateMe(true);
       }
+    });
+    void api.getAddresses().then(({ data }) => {
+      if (!cancelled) setSavedAddresses(data ?? []);
     });
     return () => {
       cancelled = true;
@@ -175,6 +237,8 @@ export default function CartScreen() {
   };
 
   const handleSelectResult = (result: GeocodeResult) => {
+    savedAddressReqRef.current++;
+    setSelectedAddressId(null);
     const location = geocodeToDeliveryLocation(result);
     setDeliveryLocation(location);
     setSearchResults([]);
@@ -186,6 +250,11 @@ export default function CartScreen() {
   const handlePlaceOrder = async () => {
     if (loading) return;
     setErrorMessage('');
+    if (!session) {
+      setCheckoutOpen(false);
+      router.push({ pathname: '/(auth)/sign-in', params: { next: '/(app)/(tabs)/cart' } } as never);
+      return;
+    }
     if (!address.trim()) {
       setErrorMessage('Please enter your delivery address in Nepal.');
       return;
@@ -200,8 +269,8 @@ export default function CartScreen() {
     if (cleanPhone.length === 13 && cleanPhone.startsWith('977')) {
       cleanPhone = cleanPhone.slice(3);
     }
-    if (!/^(97|98)\d{8}$/.test(cleanPhone)) {
-      setErrorMessage('Enter a valid 10-digit Nepal mobile number (e.g. 98XXXXXXXX).');
+    if (!/^9[6-8]\d{8}$/.test(cleanPhone)) {
+      setErrorMessage('Enter a valid 10-digit Nepal mobile number (starting 96, 97 or 98).');
       return;
     }
     const finalPhone = `+977-${cleanPhone}`;
@@ -237,10 +306,33 @@ export default function CartScreen() {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         idempotencyKeyRef.current = null;
         const createdOrder = res.data.order;
+
+        let addressSaveError: string | null = null;
+        if (saveToAddressBook && !selectedAddressId && deliveryLocation) {
+          const addrRes = await api.createAddress({
+            label: 'Saved address',
+            fullName: session?.user?.name || 'Customer',
+            phone: finalPhone,
+            address: address.trim(),
+            city: deliveryLocation.city || deliveryLocation.address || 'Nepal',
+            state: deliveryLocation.state || null,
+            postalCode: deliveryLocation.postalCode || null,
+            latitude: deliveryLocation.latitude,
+            longitude: deliveryLocation.longitude,
+            isDefault: savedAddresses.length === 0,
+          });
+          if (addrRes.error) addressSaveError = addrRes.error;
+        }
+
         // Server clears the persisted cart atomically; clear local UI state.
         clearCart();
         setCheckoutOpen(false);
         router.push(`/(app)/order/${createdOrder.id}` as any);
+        if (addressSaveError) {
+          setTimeout(() => {
+            Alert.alert('Order placed, address not saved', addressSaveError as string);
+          }, 350);
+        }
       }
     } catch (e: any) {
       setErrorMessage(e?.message || 'Failed to place order. Please check connection.');
@@ -288,6 +380,9 @@ export default function CartScreen() {
             </Text>
           )}
 
+          {!!item.unavailableReason && (
+            <Text style={s.itemWarning}>{item.unavailableReason}</Text>
+          )}
           <View style={s.bottomRow}>
             <Text style={s.itemPrice}>{formatCurrency(item.price)}</Text>
 
@@ -326,14 +421,19 @@ export default function CartScreen() {
         <Text style={s.title}>Selected Formulations</Text>
       </View>
 
-      {items.length === 0 ? (
+      {cartLoading && items.length === 0 ? (
+        <View style={s.emptyCartBox}>
+          <ActivityIndicator size="large" color={C.sage} />
+          <Text style={[s.emptySub, { marginTop: 12 }]}>Loading your bag...</Text>
+        </View>
+      ) : items.length === 0 ? (
         <View style={s.emptyCartBox}>
           <View style={s.emptyIconCircle}>
             <Feather name="shopping-bag" size={36} color={C.sage} />
           </View>
           <Text style={s.emptyTitle}>Your Bag is Empty</Text>
           <Text style={s.emptySub}>
-            Discover pure, biocompatible skincare formulated by certified botanical artisans.
+            Explore formulations from verified Nepali apothecaries.
           </Text>
           <Pressable
             style={s.exploreBtn}
@@ -361,7 +461,7 @@ export default function CartScreen() {
 
                 <View style={s.summaryRow}>
                   <Text style={s.summaryLabel}>Shipping</Text>
-                  <Text style={s.summaryValue}>Calculated at checkout</Text>
+                  <Text style={s.summaryValue}>Included</Text>
                 </View>
 
                 <View style={s.divider} />
@@ -382,14 +482,28 @@ export default function CartScreen() {
             </View>
 
             <Pressable
-              style={s.checkoutBtn}
+              style={[s.checkoutBtn, hasUnavailableItems && { opacity: 0.5 }]}
+              disabled={hasUnavailableItems}
               onPress={() => {
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
                 setErrorMessage('');
+                if (!session) {
+                  router.push({
+                    pathname: '/(auth)/sign-in',
+                    params: { next: '/(app)/(tabs)/cart' },
+                  } as never);
+                  return;
+                }
                 setCheckoutOpen(true);
               }}
             >
-              <Text style={s.checkoutBtnText}>Proceed to Checkout</Text>
+              <Text style={s.checkoutBtnText}>
+                {hasUnavailableItems
+                  ? 'Update unavailable items'
+                  : session
+                    ? 'Proceed to Checkout'
+                    : 'Sign in to Checkout'}
+              </Text>
               <Feather name="arrow-right" size={16} color="#FFFFFF" />
             </Pressable>
           </View>
@@ -419,6 +533,50 @@ export default function CartScreen() {
               style={{ flexShrink: 1 }}
               nestedScrollEnabled
             >
+              {/* Saved Addresses */}
+              {savedAddresses.length > 0 && (
+                <>
+                  <Text style={s.inputLabel}>SAVED ADDRESSES</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
+                  >
+                    {savedAddresses.map((addr) => {
+                      const active = selectedAddressId === addr.id;
+                      return (
+                        <Pressable
+                          key={addr.id}
+                          style={[s.savedAddrCard, active && s.savedAddrCardActive]}
+                          onPress={() => void applySavedAddress(addr)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: active }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <Feather
+                              name={active ? 'check-circle' : 'map-pin'}
+                              size={13}
+                              color={active ? C.sage : C.muted}
+                            />
+                            <Text style={s.savedAddrLabel} numberOfLines={1}>
+                              {addr.label || 'Address'}
+                              {addr.isDefault ? ' · Default' : ''}
+                            </Text>
+                          </View>
+                          <Text style={s.savedAddrName} numberOfLines={1}>{addr.fullName}</Text>
+                          <Text style={s.savedAddrText} numberOfLines={2}>
+                            {addr.address}, {addr.city}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  <Text style={s.phoneHint}>
+                    Tap a saved address or pin a new delivery location below.
+                  </Text>
+                </>
+              )}
+
               {/* Delivery Map */}
               <Text style={s.inputLabel}>PIN DELIVERY LOCATION</Text>
               <View style={s.searchRow}>
@@ -518,7 +676,10 @@ export default function CartScreen() {
                 placeholder="e.g. Ward 4, Baluwatar, Kathmandu (near Russian Embassy)"
                 placeholderTextColor="#9EA3AF"
                 value={address}
-                onChangeText={setAddress}
+                onChangeText={(text) => {
+                  applyAddress(text);
+                  if (selectedAddressId) setSelectedAddressId(null);
+                }}
               />
 
               {/* Contact Phone */}
@@ -532,6 +693,23 @@ export default function CartScreen() {
                 onChangeText={setPhone}
               />
               <Text style={s.phoneHint}>Format: 10-digit mobile number</Text>
+
+              {!selectedAddressId && !!deliveryLocation && !!address.trim() && (
+                <Pressable
+                  style={s.saveBookRow}
+                  onPress={() => setSaveToAddressBook((v) => !v)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: saveToAddressBook }}
+                >
+                  <View style={[s.checkbox, saveToAddressBook && s.checkboxOn]}>
+                    {saveToAddressBook && <Feather name="check" size={12} color="#FFFFFF" />}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.saveBookTitle}>Save this address to my address book</Text>
+                    <Text style={s.saveBookSub}>Reuse it for faster checkout next time</Text>
+                  </View>
+                </Pressable>
+              )}
 
               {/* Delivery Notes */}
               <Text style={s.inputLabel}>SPECIAL INSTRUCTIONS (OPTIONAL)</Text>
@@ -710,6 +888,13 @@ const s = StyleSheet.create({
     fontSize: 11,
     color: C.ink2,
     marginTop: 2,
+  },
+  itemWarning: {
+    fontFamily: F.sansRegular,
+    fontSize: 10.5,
+    lineHeight: 14,
+    color: C.danger,
+    marginTop: 4,
   },
   bottomRow: {
     flexDirection: 'row',
@@ -934,6 +1119,65 @@ const s = StyleSheet.create({
     color: C.muted,
     marginTop: 3,
   },
+  savedAddrCard: {
+    width: 176,
+    backgroundColor: '#FAF8F5',
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    borderRadius: 14,
+    padding: 11,
+    marginBottom: 4,
+  },
+  savedAddrCardActive: {
+    borderColor: C.sage,
+    backgroundColor: '#EDF5EF',
+  },
+  savedAddrLabel: {
+    fontFamily: F.mono,
+    fontSize: 9.5,
+    letterSpacing: 1,
+    color: C.sage,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  savedAddrName: {
+    fontFamily: F.sans,
+    fontSize: 12.5,
+    color: C.ink,
+    fontWeight: '600',
+    marginTop: 5,
+  },
+  savedAddrText: {
+    fontFamily: F.sansRegular,
+    fontSize: 11,
+    color: C.ink2,
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  saveBookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 14,
+    padding: 11,
+    borderRadius: 12,
+    backgroundColor: '#FAF8F5',
+    borderWidth: 1,
+    borderColor: '#ECE5DB',
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: '#D1D5DB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  checkboxOn: { backgroundColor: C.sage, borderColor: C.sage },
+  saveBookTitle: { fontFamily: F.sans, fontSize: 12.5, color: C.ink, fontWeight: '600' },
+  saveBookSub: { fontFamily: F.sansRegular, fontSize: 10.5, color: C.muted, marginTop: 1 },
   searchRow: {
     flexDirection: 'row',
     gap: 8,

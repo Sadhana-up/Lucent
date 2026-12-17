@@ -17,7 +17,9 @@ export default function ErrorBoundary({ error, retry }: ErrorProps) {
       </View>
       <Text style={s.title}>Something went wrong</Text>
       <Text style={s.msg} numberOfLines={4}>
-        {error.message || 'An unexpected error occurred. Please try again.'}
+        {__DEV__
+          ? error.message || 'An unexpected error occurred. Please try again.'
+          : 'An unexpected error occurred. Please try again.'}
       </Text>
       {retry && (
         <Pressable style={s.btn} onPress={retry}>
