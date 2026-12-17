@@ -9,6 +9,13 @@ function resolveBaseURL() {
   const fromEnv = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (fromEnv) return fromEnv.replace(/\/+$/, '');
 
+  if (!__DEV__) {
+    // Never let a store build silently talk to localhost.
+    throw new Error(
+      'EXPO_PUBLIC_API_URL is not configured. Set it to the public HTTPS URL before building a release.'
+    );
+  }
+
   const metroHost = Constants.expoConfig?.hostUri?.split(':')[0];
   if (metroHost) return `http://${metroHost}:3000`;
 
