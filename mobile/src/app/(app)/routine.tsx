@@ -17,6 +17,7 @@ import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../components/lucent/theme';
 import { ErrorState } from '../../components/lucent/ui';
+import { RequireAuth } from '../../components/lucent/require-auth';
 import { BottomSheetModal, KeyboardAwareScrollView } from '../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../lib/api';
 import { useCart } from '../../lib/cart-context';
@@ -39,6 +40,64 @@ function streakFromDays(days: string[]): number {
     cursor = new Date(cursor.getTime() - 86_400_000);
   }
   return streak;
+}
+
+type RoutineIssue = { level: 'warning' | 'info'; message: string };
+
+/** Ingredient-conflict checks mirroring the web routine builder. */
+function auditRoutine(steps: RoutineStep[], skinType?: string | null): RoutineIssue[] {
+  if (steps.length === 0) return [];
+  const textFor = (s: RoutineStep) =>
+    `${s.titleSnapshot ?? ''} ${s.product?.title ?? ''} ${s.product?.ingredients ?? ''}`.toLowerCase();
+  const hasAny = (text: string, terms: string[]) => terms.some((t) => text.includes(t));
+  const acids = ['aha', 'bha', 'glycolic', 'lactic', 'salicylic'];
+  const retinoids = ['retinol', 'retinal', 'tretinoin'];
+  const vitaminC = ['ascorbic acid', 'vitamin c'];
+  const issues: RoutineIssue[] = [];
+  const retinolSteps = steps.filter((s) => hasAny(textFor(s), retinoids));
+  const acidSteps = steps.filter((s) => hasAny(textFor(s), acids));
+  const vitCSteps = steps.filter((s) => hasAny(textFor(s), vitaminC));
+  if (retinolSteps.length && acidSteps.length) {
+    issues.push({
+      level: 'warning',
+      message: 'Retinoids with AHA/BHA exfoliants can irritate the skin barrier. Alternate nights instead.',
+    });
+  }
+  if (vitCSteps.length && acidSteps.length) {
+    issues.push({
+      level: 'warning',
+      message: 'Vitamin C with strong acids may sting and destabilise both actives. Separate their use.',
+    });
+  }
+  if (retinolSteps.some((s) => s.timeOfDay === 'MORNING')) {
+    issues.push({
+      level: 'warning',
+      message: 'Retinoids degrade in sunlight. Move those steps to your evening routine.',
+    });
+  }
+  const morningSun = steps.some(
+    (s) => s.timeOfDay === 'MORNING' && hasAny(textFor(s), ['spf', 'sunscreen', 'zinc oxide'])
+  );
+  if (!morningSun) {
+    issues.push({
+      level: 'info',
+      message: 'No sunscreen in your morning routine. UV protection is recommended with active ingredients.',
+    });
+  }
+  const skin = (skinType ?? '').trim().toLowerCase();
+  if (skin && skin !== 'all' && skin !== 'unknown') {
+    const mismatch = steps.some((s) => {
+      const value = (s.product?.skinType ?? '').toLowerCase();
+      return value && !value.includes(skin) && !value.includes('all');
+    });
+    if (mismatch) {
+      issues.push({
+        level: 'info',
+        message: `Some steps are not labelled for ${skin} skin. Check them against your skin profile.`,
+      });
+    }
+  }
+  return issues;
 }
 
 function ProgressRing({ progress, total }: { progress: number; total: number }) {
@@ -65,7 +124,15 @@ const pr = StyleSheet.create({
   sub: { fontFamily: F.mono, fontSize: 9, color: C.ink2 },
 });
 
-export default function RoutineScreen() {
+export default function RoutineRoute() {
+  return (
+    <RequireAuth next="/(app)/routine">
+      <RoutineScreen />
+    </RequireAuth>
+  );
+}
+
+function RoutineScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { addToCart: addProductToCart } = useCart();
@@ -80,18 +147,27 @@ export default function RoutineScreen() {
   // Modals
   const [createModal, setCreateModal] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [editRoutineModal, setEditRoutineModal] = useState(false);
+  const [editRoutineName, setEditRoutineName] = useState('');
+  const [editRoutineDescription, setEditRoutineDescription] = useState('');
   const [addStepModal, setAddStepModal] = useState(false);
   const [addTimeOfDay, setAddTimeOfDay] = useState<TimeOfDay>('MORNING');
   const [productSearch, setProductSearch] = useState('');
   const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [stepNotes, setStepNotes] = useState('');
+  const [stepEditModal, setStepEditModal] = useState(false);
+  const [editingStep, setEditingStep] = useState<RoutineStep | null>(null);
+  const [stepEditNotes, setStepEditNotes] = useState('');
+  const [suggestions, setSuggestions] = useState<Product[]>([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
 
   const loadRoutines = useCallback(async () => {
     const res = await api.getRoutines();
     if (res.data) {
+      setRoutines(res.data);
       const active = res.data.filter((r) => !r.isArchived);
-      setRoutines(active);
       setActiveId((current) =>
         current && active.some((r) => r.id === current) ? current : active[0]?.id ?? null,
       );
@@ -108,10 +184,34 @@ export default function RoutineScreen() {
     loadRoutines();
   }, [loadRoutines]);
 
+  const activeRoutines = useMemo(() => routines.filter((r) => !r.isArchived), [routines]);
+  const archivedRoutines = useMemo(() => routines.filter((r) => r.isArchived), [routines]);
   const activeRoutine = useMemo(
-    () => routines.find((r) => r.id === activeId) ?? routines[0] ?? null,
-    [routines, activeId],
+    () => activeRoutines.find((r) => r.id === activeId) ?? activeRoutines[0] ?? null,
+    [activeRoutines, activeId],
   );
+
+  // Suggested products for the current routine (profile-ranked by the API).
+  useEffect(() => {
+    if (!activeRoutine?.id) {
+      setSuggestions([]);
+      return;
+    }
+    let alive = true;
+    setSuggestionsLoading(true);
+    api
+      .getRoutineSuggestions(activeRoutine.id)
+      .then((res) => {
+        if (alive) setSuggestions(res.data ?? []);
+      })
+      .finally(() => {
+        if (alive) setSuggestionsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // Refresh when step count changes so used products drop out.
+  }, [activeRoutine?.id, activeRoutine?.steps.length]);
 
   const replaceRoutine = (updated: Routine | null) => {
     if (!updated) return;
@@ -125,7 +225,8 @@ export default function RoutineScreen() {
     if (!newName.trim() && !useTemplate) return;
     setActionLoading(true);
     const res = await api.createRoutine({
-      name: useTemplate ? 'My Daily Routine' : newName.trim(),
+      name: useTemplate ? newName.trim() || 'My Daily Routine' : newName.trim(),
+      description: newDescription.trim() || undefined,
       template: useTemplate,
     });
     if (res.data) {
@@ -133,10 +234,217 @@ export default function RoutineScreen() {
       setActiveId(res.data.id);
       setCreateModal(false);
       setNewName('');
+      setNewDescription('');
     } else {
       Alert.alert('Could not create routine', res.error || 'Please try again.');
     }
     setActionLoading(false);
+  };
+
+  const openEditRoutine = () => {
+    if (!activeRoutine) return;
+    setEditRoutineName(activeRoutine.name);
+    setEditRoutineDescription(activeRoutine.description || '');
+    setEditRoutineModal(true);
+  };
+
+  const handleUpdateRoutine = async () => {
+    if (!activeRoutine || actionLoading) return;
+    if (!editRoutineName.trim()) {
+      Alert.alert('Name required', 'Give your routine a name.');
+      return;
+    }
+    setActionLoading(true);
+    const res = await api.updateRoutine(activeRoutine.id, {
+      name: editRoutineName.trim(),
+      description: editRoutineDescription.trim(),
+    });
+    setActionLoading(false);
+    if (res.data) {
+      replaceRoutine(res.data);
+      setEditRoutineModal(false);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } else {
+      Alert.alert('Could not update routine', res.error || 'Please try again.');
+    }
+  };
+
+  const handleArchiveRoutine = () => {
+    if (!activeRoutine || actionLoading) return;
+    Alert.alert('Archive Routine', `Move “${activeRoutine.name}” to your archive?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Archive',
+        onPress: async () => {
+          setActionLoading(true);
+          const res = await api.updateRoutine(activeRoutine.id, { isArchived: true });
+          setActionLoading(false);
+          if (res.data) {
+            replaceRoutine(res.data);
+            const nextActive = routines.find((r) => !r.isArchived && r.id !== activeRoutine.id);
+            setActiveId(nextActive?.id ?? null);
+            setEditRoutineModal(false);
+          } else {
+            Alert.alert('Could not archive routine', res.error || 'Please try again.');
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleDeleteRoutine = () => {
+    if (!activeRoutine || actionLoading) return;
+    Alert.alert('Delete Routine', `Permanently delete “${activeRoutine.name}”?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          setActionLoading(true);
+          const targetId = activeRoutine.id;
+          const res = await api.deleteRoutine(targetId);
+          setActionLoading(false);
+          if (res.error) {
+            Alert.alert('Could not delete routine', res.error);
+            return;
+          }
+          setRoutines((prev) => prev.filter((r) => r.id !== targetId));
+          const nextActive = routines.find((r) => !r.isArchived && r.id !== targetId);
+          setActiveId(nextActive?.id ?? null);
+          setEditRoutineModal(false);
+        },
+      },
+    ]);
+  };
+
+  const handleRestoreRoutine = async (routine: Routine) => {
+    if (actionLoading) return;
+    setActionLoading(true);
+    const res = await api.updateRoutine(routine.id, { isArchived: false });
+    setActionLoading(false);
+    if (res.data) {
+      replaceRoutine(res.data);
+      setActiveId(res.data.id);
+    } else {
+      Alert.alert('Could not restore routine', res.error || 'Please try again.');
+    }
+  };
+
+  const handleDeleteArchivedRoutine = (routine: Routine) => {
+    Alert.alert('Delete Routine', `Permanently delete “${routine.name}”?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const res = await api.deleteRoutine(routine.id);
+          if (res.error) {
+            Alert.alert('Could not delete routine', res.error);
+            return;
+          }
+          setRoutines((prev) => prev.filter((r) => r.id !== routine.id));
+        },
+      },
+    ]);
+  };
+
+  /** Persist sequential 1..N stepOrder values for both periods. */
+  const normalizeStepOrders = async (routine: Routine): Promise<Routine | null> => {
+    const updates: { id: string; stepOrder: number; timeOfDay: TimeOfDay }[] = [];
+    for (const period of ['MORNING', 'EVENING'] as TimeOfDay[]) {
+      routine.steps
+        .filter((s) => s.timeOfDay === period)
+        .sort((a, b) => a.stepOrder - b.stepOrder)
+        .forEach((s, index) => {
+          updates.push({ id: s.id, stepOrder: index + 1, timeOfDay: period });
+        });
+    }
+    if (updates.length === 0) return routine;
+    const res = await api.reorderRoutineSteps(routine.id, updates);
+    return res.data ?? null;
+  };
+
+  const handleMoveStep = async (step: RoutineStep, direction: -1 | 1) => {
+    if (!activeRoutine || actionLoading) return;
+    const list = activeRoutine.steps
+      .filter((s) => s.timeOfDay === step.timeOfDay)
+      .sort((a, b) => a.stepOrder - b.stepOrder);
+    const idx = list.findIndex((s) => s.id === step.id);
+    const swapIdx = idx + direction;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= list.length) return;
+    [list[idx], list[swapIdx]] = [list[swapIdx], list[idx]];
+    setActionLoading(true);
+    const updates = list.map((s, order) => ({
+      id: s.id,
+      stepOrder: order + 1,
+      timeOfDay: s.timeOfDay,
+    }));
+    const res = await api.reorderRoutineSteps(activeRoutine.id, updates);
+    setActionLoading(false);
+    if (res.data) replaceRoutine(res.data);
+    else Alert.alert('Could not reorder steps', res.error || 'Please try again.');
+  };
+
+  const handleMoveStepPeriod = async (step: RoutineStep) => {
+    if (!activeRoutine || actionLoading) return;
+    setActionLoading(true);
+    const target: TimeOfDay = step.timeOfDay === 'MORNING' ? 'EVENING' : 'MORNING';
+    const res = await api.updateRoutineStep(activeRoutine.id, step.id, { timeOfDay: target });
+    if (!res.data) {
+      setActionLoading(false);
+      Alert.alert('Could not move step', res.error || 'Please try again.');
+      return;
+    }
+    const swapped: Routine = {
+      ...res.data,
+      steps: res.data.steps.map((s) =>
+        s.id === step.id ? { ...s, timeOfDay: target } : s
+      ),
+    };
+    const normalized = (await normalizeStepOrders(swapped)) ?? swapped;
+    setActionLoading(false);
+    replaceRoutine(normalized);
+  };
+
+  const openEditStep = (step: RoutineStep) => {
+    setEditingStep(step);
+    setStepEditNotes(step.notes || '');
+    setStepEditModal(true);
+  };
+
+  const handleSaveStepNotes = async () => {
+    if (!activeRoutine || !editingStep || actionLoading) return;
+    setActionLoading(true);
+    const res = await api.updateRoutineStep(activeRoutine.id, editingStep.id, {
+      notes: stepEditNotes.trim(),
+    });
+    setActionLoading(false);
+    if (res.data) {
+      replaceRoutine(res.data);
+      setStepEditModal(false);
+      setEditingStep(null);
+    } else {
+      Alert.alert('Could not update notes', res.error || 'Please try again.');
+    }
+  };
+
+  const handleSuggestionAdd = async (product: Product, timeOfDay: TimeOfDay) => {
+    if (!activeRoutine || actionLoading) return;
+    setActionLoading(true);
+    const previousCount = activeRoutine.steps.length;
+    const res = await api.addRoutineStep(activeRoutine.id, {
+      productId: product.id,
+      timeOfDay,
+    });
+    setActionLoading(false);
+    if (res.data && res.data.steps.length > previousCount) {
+      replaceRoutine(res.data);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } else if (res.data) {
+      Alert.alert('Not added', 'This product is already in your routine or is unavailable.');
+    } else {
+      Alert.alert('Could not add step', res.error || 'Please try again.');
+    }
   };
 
   const handleCompleteStep = async (step: RoutineStep) => {
@@ -205,18 +513,23 @@ export default function RoutineScreen() {
   const handleAddStep = async (product: Product) => {
     if (!activeRoutine) return;
     setActionLoading(true);
+    const previousCount = activeRoutine.steps.length;
     const res = await api.addRoutineStep(activeRoutine.id, {
       productId: product.id,
       timeOfDay: addTimeOfDay,
       notes: stepNotes.trim() || undefined,
     });
-    if (res.data) {
+    if (res.data && res.data.steps.length > previousCount) {
       replaceRoutine(res.data);
       setAddStepModal(false);
       setProductSearch('');
       setSearchResults([]);
       setStepNotes('');
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } else if (res.data) {
+      setAddStepModal(false);
+      replaceRoutine(res.data);
+      Alert.alert('Not added', 'This product is already in your routine or is currently unavailable.');
     } else {
       Alert.alert('Could not add step', res.error || 'Please try again.');
     }
@@ -262,6 +575,10 @@ export default function RoutineScreen() {
       ]),
     [activeRoutine?.completions],
   );
+  const routineIssues = useMemo(
+    () => auditRoutine(activeRoutine?.steps ?? [], activeRoutine?.skinType),
+    [activeRoutine]
+  );
 
   if (loading) {
     return (
@@ -286,7 +603,17 @@ export default function RoutineScreen() {
           <Text style={s.eyebrow}>SKIN RITUAL</Text>
           <Text style={s.title}>Daily Routine</Text>
         </View>
-        <Pressable style={s.addBtn} onPress={() => setCreateModal(true)}>
+        {activeRoutine && (
+          <Pressable
+            style={[s.headerIconBtn, { marginRight: 8 }]}
+            onPress={openEditRoutine}
+            accessibilityLabel="Edit routine"
+            hitSlop={6}
+          >
+            <Feather name="edit-2" size={16} color={C.ink2} />
+          </Pressable>
+        )}
+        <Pressable style={s.addBtn} onPress={() => setCreateModal(true)} accessibilityLabel="New routine">
           <Feather name="plus" size={18} color="#fff" />
         </Pressable>
       </View>
@@ -298,7 +625,7 @@ export default function RoutineScreen() {
         style={s.routineTabsBar}
         contentContainerStyle={s.routineTabs}
       >
-        {routines.map((r) => (
+        {activeRoutines.map((r) => (
           <Pressable
             key={r.id}
             style={[s.routineTab, activeRoutine?.id === r.id && s.routineTabActive]}
@@ -319,7 +646,7 @@ export default function RoutineScreen() {
         </Pressable>
       </ScrollView>
 
-      {loadError && routines.length === 0 ? (
+      {loadError && activeRoutines.length === 0 && archivedRoutines.length === 0 ? (
         <ErrorState
           style={{ flex: 1 }}
           title="Could not load your routines"
@@ -331,6 +658,10 @@ export default function RoutineScreen() {
           }}
         />
       ) : !activeRoutine ? (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        >
         <View style={s.empty}>
           <View style={s.emptyIconBox}>
             <Feather name="sunrise" size={36} color={C.sage} />
@@ -351,6 +682,23 @@ export default function RoutineScreen() {
             <Text style={s.createBtnOutlineText}>Start from scratch</Text>
           </Pressable>
         </View>
+        {archivedRoutines.length > 0 && (
+          <View style={s.archivedSection}>
+            <Text style={s.inputLabel}>ARCHIVED ROUTINES</Text>
+            {archivedRoutines.map((r) => (
+              <View key={r.id} style={s.archivedRow}>
+                <Text style={s.archivedName} numberOfLines={1}>{r.name}</Text>
+                <Pressable style={s.archivedBtn} onPress={() => void handleRestoreRoutine(r)}>
+                  <Text style={s.archivedBtnText}>Restore</Text>
+                </Pressable>
+                <Pressable style={s.archivedBtn} onPress={() => handleDeleteArchivedRoutine(r)}>
+                  <Feather name="trash-2" size={14} color={C.danger} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
+        </ScrollView>
       ) : (
         <ScrollView
           showsVerticalScrollIndicator={false}
@@ -388,13 +736,33 @@ export default function RoutineScreen() {
             <ProgressRing progress={progressToday} total={totalToday} />
           </View>
 
+          {routineIssues.length > 0 && (
+            <View style={s.auditCard}>
+              <View style={s.auditHeader}>
+                <Feather name="alert-triangle" size={14} color="#B45309" />
+                <Text style={s.auditTitle}>Routine check</Text>
+              </View>
+              {routineIssues.map((issue, i) => (
+                <Text key={i} style={s.auditText}>
+                  • {issue.message}
+                </Text>
+              ))}
+            </View>
+          )}
+
           {/* Morning Steps */}
           <View style={s.periodSection}>
             <View style={s.periodHeader}>
               <Feather name="sun" size={16} color="#E59819" />
               <Text style={s.periodTitle}>Morning Ritual</Text>
               <Text style={s.periodCount}>{morningSteps.length}</Text>
-              <Pressable style={s.addStepBtn} onPress={() => openAddStep('MORNING')} hitSlop={8}>
+              <Pressable
+                style={s.addStepBtn}
+                onPress={() => openAddStep('MORNING')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Add morning step"
+              >
                 <Feather name="plus" size={14} color={C.sage} />
               </Pressable>
             </View>
@@ -408,6 +776,12 @@ export default function RoutineScreen() {
                   index={idx + 1}
                   onComplete={() => handleCompleteStep(step)}
                   onDelete={() => handleDeleteStep(step.id)}
+                  onEditNotes={() => openEditStep(step)}
+                  onMoveUp={() => void handleMoveStep(step, -1)}
+                  onMoveDown={() => void handleMoveStep(step, 1)}
+                  canMoveUp={idx > 0}
+                  canMoveDown={idx < morningSteps.length - 1}
+                  onMovePeriod={() => void handleMoveStepPeriod(step)}
                   onPress={() => {
                     if (step.product?.slug) {
                       router.push({ pathname: '/(app)/product/[slug]', params: { slug: step.product.slug } });
@@ -424,7 +798,13 @@ export default function RoutineScreen() {
               <Feather name="moon" size={16} color="#7C6D9E" />
               <Text style={s.periodTitle}>Evening Ritual</Text>
               <Text style={s.periodCount}>{eveningSteps.length}</Text>
-              <Pressable style={s.addStepBtn} onPress={() => openAddStep('EVENING')} hitSlop={8}>
+              <Pressable
+                style={s.addStepBtn}
+                onPress={() => openAddStep('EVENING')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Add evening step"
+              >
                 <Feather name="plus" size={14} color={C.sage} />
               </Pressable>
             </View>
@@ -438,6 +818,12 @@ export default function RoutineScreen() {
                   index={idx + 1}
                   onComplete={() => handleCompleteStep(step)}
                   onDelete={() => handleDeleteStep(step.id)}
+                  onEditNotes={() => openEditStep(step)}
+                  onMoveUp={() => void handleMoveStep(step, -1)}
+                  onMoveDown={() => void handleMoveStep(step, 1)}
+                  canMoveUp={idx > 0}
+                  canMoveDown={idx < eveningSteps.length - 1}
+                  onMovePeriod={() => void handleMoveStepPeriod(step)}
                   onPress={() => {
                     if (step.product?.slug) {
                       router.push({ pathname: '/(app)/product/[slug]', params: { slug: step.product.slug } });
@@ -445,6 +831,70 @@ export default function RoutineScreen() {
                   }}
                 />
               ))
+            )}
+          </View>
+
+          {/* Profile-ranked product suggestions */}
+          <View style={s.suggestionsSection}>
+            <View style={s.suggestionsHeader}>
+              <Feather name="star" size={15} color={C.sage} />
+              <Text style={s.suggestionsTitle}>Suggested for your ritual</Text>
+              {suggestionsLoading && <ActivityIndicator size="small" color={C.sage} />}
+            </View>
+            {suggestions.filter(
+              (p) => !activeRoutine.steps.some((step) => step.productId === p.id)
+            ).length === 0 && !suggestionsLoading ? (
+              <Text style={s.noStepsText}>
+                You have added all matching suggestions to this routine.
+              </Text>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
+              >
+                {suggestions
+                  .filter((p) => !activeRoutine.steps.some((step) => step.productId === p.id))
+                  .slice(0, 8)
+                  .map((p) => {
+                    const img = p.images?.[0]?.url;
+                    return (
+                      <View key={p.id} style={s.suggestionCard}>
+                        {img ? (
+                          <Image source={{ uri: resolveImageUrl(img) }} style={s.suggestionImg} />
+                        ) : (
+                          <View style={[s.suggestionImg, { alignItems: 'center', justifyContent: 'center' }]}>
+                            <Feather name="droplet" size={18} color={C.sage} />
+                          </View>
+                        )}
+                        <Text style={s.suggestionTitle} numberOfLines={2}>{p.title}</Text>
+                        <Text style={s.suggestionPrice}>
+                          {formatCurrency(p.discountPrice && p.discountPrice > 0 ? p.discountPrice : p.price)}
+                        </Text>
+                        <View style={s.suggestionActions}>
+                          <Pressable
+                            style={s.suggestionAddBtn}
+                            disabled={actionLoading}
+                            onPress={() => void handleSuggestionAdd(p, 'MORNING')}
+                            accessibilityLabel={`Add ${p.title} to morning routine`}
+                          >
+                            <Feather name="sun" size={11} color={C.sage} />
+                            <Text style={s.suggestionAddText}>AM</Text>
+                          </Pressable>
+                          <Pressable
+                            style={s.suggestionAddBtn}
+                            disabled={actionLoading}
+                            onPress={() => void handleSuggestionAdd(p, 'EVENING')}
+                            accessibilityLabel={`Add ${p.title} to evening routine`}
+                          >
+                            <Feather name="moon" size={11} color="#7C6D9E" />
+                            <Text style={s.suggestionAddText}>PM</Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
+              </ScrollView>
             )}
           </View>
 
@@ -458,6 +908,24 @@ export default function RoutineScreen() {
               <Feather name="shopping-bag" size={16} color={C.sage} />
               <Text style={s.addAllBtnText}>Add All Products to Cart</Text>
             </Pressable>
+          )}
+
+          {/* Archived routines */}
+          {archivedRoutines.length > 0 && (
+            <View style={s.archivedSection}>
+              <Text style={s.inputLabel}>ARCHIVED ROUTINES</Text>
+              {archivedRoutines.map((r) => (
+                <View key={r.id} style={s.archivedRow}>
+                  <Text style={s.archivedName} numberOfLines={1}>{r.name}</Text>
+                  <Pressable style={s.archivedBtn} onPress={() => void handleRestoreRoutine(r)}>
+                    <Text style={s.archivedBtnText}>Restore</Text>
+                  </Pressable>
+                  <Pressable style={s.archivedBtn} onPress={() => handleDeleteArchivedRoutine(r)}>
+                    <Feather name="trash-2" size={14} color={C.danger} />
+                  </Pressable>
+                </View>
+              ))}
+            </View>
           )}
         </ScrollView>
       )}
@@ -482,7 +950,16 @@ export default function RoutineScreen() {
             placeholderTextColor="#9EA3AF"
             value={newName}
             onChangeText={setNewName}
-            returnKeyType="done"
+            returnKeyType="next"
+          />
+          <Text style={s.inputLabel}>DESCRIPTION (OPTIONAL)</Text>
+          <TextInput
+            style={[s.textInput, { height: 70, paddingTop: 10, textAlignVertical: 'top' }]}
+            placeholder="Goals, frequency, or notes for this ritual..."
+            placeholderTextColor="#9EA3AF"
+            value={newDescription}
+            onChangeText={setNewDescription}
+            multiline
           />
           <Pressable
             style={[s.submitBtn, (!newName.trim() || actionLoading) && { opacity: 0.5 }]}
@@ -502,6 +979,117 @@ export default function RoutineScreen() {
           >
             <Feather name="zap" size={14} color={C.sage} />
             <Text style={s.templateBtnText}>Use Smart Template Instead</Text>
+          </Pressable>
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
+
+      {/* Edit Routine Modal */}
+      <BottomSheetModal
+        visible={editRoutineModal}
+        onClose={() => setEditRoutineModal(false)}
+        contentStyle={s.modalCard}
+      >
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Edit Routine</Text>
+          <Pressable onPress={() => setEditRoutineModal(false)} hitSlop={10}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
+        </View>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          {!!loadError && <Text style={s.modalError}>{loadError}</Text>}
+          <Text style={s.inputLabel}>ROUTINE NAME</Text>
+          <TextInput
+            style={s.textInput}
+            value={editRoutineName}
+            onChangeText={setEditRoutineName}
+            placeholder="Routine name"
+            placeholderTextColor="#9EA3AF"
+          />
+          <Text style={s.inputLabel}>DESCRIPTION (OPTIONAL)</Text>
+          <TextInput
+            style={[s.textInput, { height: 76, paddingTop: 10, textAlignVertical: 'top' }]}
+            value={editRoutineDescription}
+            onChangeText={setEditRoutineDescription}
+            placeholder="Goals, frequency, or notes..."
+            placeholderTextColor="#9EA3AF"
+            multiline
+          />
+          <Pressable
+            style={[s.submitBtn, actionLoading && { opacity: 0.6 }]}
+            disabled={actionLoading}
+            onPress={handleUpdateRoutine}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={s.submitBtnText}>Save Changes</Text>
+            )}
+          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+            <Pressable
+              style={[s.secondaryActionBtn, actionLoading && { opacity: 0.5 }]}
+              disabled={actionLoading}
+              onPress={handleArchiveRoutine}
+            >
+              <Feather name="archive" size={14} color={C.ink2} />
+              <Text style={s.secondaryActionText}>Archive</Text>
+            </Pressable>
+            <Pressable
+              style={[s.secondaryActionBtn, { borderColor: '#F5C2C0' }, actionLoading && { opacity: 0.5 }]}
+              disabled={actionLoading}
+              onPress={handleDeleteRoutine}
+            >
+              <Feather name="trash-2" size={14} color={C.danger} />
+              <Text style={[s.secondaryActionText, { color: C.danger }]}>Delete</Text>
+            </Pressable>
+          </View>
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
+
+      {/* Edit Step Notes Modal */}
+      <BottomSheetModal
+        visible={stepEditModal}
+        onClose={() => {
+          setStepEditModal(false);
+          setEditingStep(null);
+        }}
+        contentStyle={s.modalCard}
+      >
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Step Notes</Text>
+          <Pressable
+            onPress={() => {
+              setStepEditModal(false);
+              setEditingStep(null);
+            }}
+            hitSlop={10}
+          >
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
+        </View>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.modalSub}>
+            {editingStep?.product?.title || editingStep?.titleSnapshot || 'Step'}
+          </Text>
+          <Text style={s.inputLabel}>NOTES</Text>
+          <TextInput
+            style={[s.textInput, { height: 82, paddingTop: 10, textAlignVertical: 'top' }]}
+            value={stepEditNotes}
+            onChangeText={setStepEditNotes}
+            placeholder="e.g. Apply 2-3 drops before moisturiser"
+            placeholderTextColor="#9EA3AF"
+            multiline
+          />
+          <Pressable
+            style={[s.submitBtn, actionLoading && { opacity: 0.6 }]}
+            disabled={actionLoading}
+            onPress={handleSaveStepNotes}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={s.submitBtnText}>Save Notes</Text>
+            )}
           </Pressable>
         </KeyboardAwareScrollView>
       </BottomSheetModal>
@@ -628,13 +1216,26 @@ function StepCard({
   onComplete,
   onDelete,
   onPress,
+  onEditNotes,
+  onMoveUp,
+  onMoveDown,
+  canMoveUp,
+  canMoveDown,
+  onMovePeriod,
 }: {
   step: RoutineStep;
   index: number;
   onComplete: () => void;
   onDelete: () => void;
   onPress: () => void;
+  onEditNotes: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMovePeriod: () => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const img =
     step.product?.images?.find((i) => i.isPrimary)?.url ||
     step.product?.images?.[0]?.url ||
@@ -644,59 +1245,107 @@ function StepCard({
 
   return (
     <View style={[sc.card, done && sc.cardDone]}>
-      <Pressable style={sc.checkBtn} onPress={onComplete} hitSlop={6}>
-        <View style={[sc.check, done && sc.checkDone]}>
-          {done && <Feather name="check" size={12} color="#fff" />}
-        </View>
-      </Pressable>
+      <View style={sc.row}>
+        <Pressable style={sc.checkBtn} onPress={onComplete} hitSlop={6} accessibilityLabel={done ? `Mark ${title} not done` : `Mark ${title} done`}>
+          <View style={[sc.check, done && sc.checkDone]}>
+            {done && <Feather name="check" size={12} color="#fff" />}
+          </View>
+        </Pressable>
 
-      <Pressable style={sc.content} onPress={onPress}>
-        <View style={sc.stepNumber}>
-          <Text style={sc.stepNumberText}>{index}</Text>
-        </View>
-        <View style={sc.imgBox}>
-          {img ? (
-            <Image
-              alt=""
-              source={{ uri: resolveImageUrl(img) }}
-              style={{ width: '100%', height: '100%' }}
-              resizeMode="cover"
-            />
-          ) : (
-            <Feather name="droplet" size={16} color={C.sage} />
-          )}
-        </View>
-        <View style={{ flex: 1, marginLeft: 10 }}>
-          <Text style={[sc.title, done && sc.titleDone]} numberOfLines={1}>
-            {title}
-          </Text>
-          <Text style={sc.meta} numberOfLines={1}>
-            {step.product?.seller?.storeName || 'Lucent'}
-            {step.product
-              ? ` · ${formatCurrency(step.product.discountPrice || step.product.price)}`
-              : step.priceSnapshot != null
-                ? ` · ${formatCurrency(step.priceSnapshot)}`
-                : ''}
-          </Text>
-          {step.notes ? (
-            <Text style={sc.notes} numberOfLines={1}>
-              {step.notes}
+        <Pressable style={sc.content} onPress={onPress}>
+          <View style={sc.stepNumber}>
+            <Text style={sc.stepNumberText}>{index}</Text>
+          </View>
+          <View style={sc.imgBox}>
+            {img ? (
+              <Image
+                alt=""
+                source={{ uri: resolveImageUrl(img) }}
+                style={{ width: '100%', height: '100%' }}
+                resizeMode="cover"
+              />
+            ) : (
+              <Feather name="droplet" size={16} color={C.sage} />
+            )}
+          </View>
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={[sc.title, done && sc.titleDone]} numberOfLines={1}>
+              {title}
             </Text>
-          ) : null}
-        </View>
-      </Pressable>
+            <Text style={sc.meta} numberOfLines={1}>
+              {step.product?.seller?.storeName || 'Lucent'}
+              {step.product
+                ? ` · ${formatCurrency(step.product.discountPrice || step.product.price)}`
+                : step.priceSnapshot != null
+                  ? ` · ${formatCurrency(step.priceSnapshot)}`
+                  : ''}
+            </Text>
+            {step.notes ? (
+              <Text style={sc.notes} numberOfLines={1}>
+                {step.notes}
+              </Text>
+            ) : null}
+          </View>
+        </Pressable>
 
-      <Pressable onPress={onDelete} hitSlop={8} style={sc.deleteBtn}>
-        <Feather name="x" size={14} color={C.muted} />
-      </Pressable>
+        <Pressable onPress={() => setMenuOpen((v) => !v)} hitSlop={8} style={sc.menuToggle} accessibilityLabel={`More actions for ${title}`}>
+          <Feather name={menuOpen ? 'chevron-up' : 'more-vertical'} size={16} color={C.muted} />
+        </Pressable>
+      </View>
+
+      {menuOpen && (
+        <View style={sc.menuRow}>
+          <Pressable
+            style={[sc.menuBtn, !canMoveUp && { opacity: 0.35 }]}
+            disabled={!canMoveUp}
+            onPress={() => { onMoveUp(); setMenuOpen(false); }}
+          >
+            <Feather name="arrow-up" size={12} color={C.ink2} />
+            <Text style={sc.menuText}>Up</Text>
+          </Pressable>
+          <Pressable
+            style={[sc.menuBtn, !canMoveDown && { opacity: 0.35 }]}
+            disabled={!canMoveDown}
+            onPress={() => { onMoveDown(); setMenuOpen(false); }}
+          >
+            <Feather name="arrow-down" size={12} color={C.ink2} />
+            <Text style={sc.menuText}>Down</Text>
+          </Pressable>
+          <Pressable
+            style={sc.menuBtn}
+            onPress={() => { onMovePeriod(); setMenuOpen(false); }}
+          >
+            <Feather
+              name={step.timeOfDay === 'MORNING' ? 'moon' : 'sun'}
+              size={12}
+              color={C.ink2}
+            />
+            <Text style={sc.menuText}>
+              Move to {step.timeOfDay === 'MORNING' ? 'PM' : 'AM'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={sc.menuBtn}
+            onPress={() => { onEditNotes(); setMenuOpen(false); }}
+          >
+            <Feather name="edit-3" size={12} color={C.ink2} />
+            <Text style={sc.menuText}>Notes</Text>
+          </Pressable>
+          <Pressable
+            style={[sc.menuBtn, { borderColor: '#F5C2C0' }]}
+            onPress={() => { onDelete(); setMenuOpen(false); }}
+          >
+            <Feather name="trash-2" size={12} color={C.danger} />
+            <Text style={[sc.menuText, { color: C.danger }]}>Remove</Text>
+          </Pressable>
+        </View>
+      )}
     </View>
   );
 }
 
 const sc = StyleSheet.create({
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: '#fff',
     borderRadius: 14,
     padding: 10,
@@ -704,8 +1353,31 @@ const sc = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#ECE5DB',
   },
+  row: { flexDirection: 'row', alignItems: 'center' },
   cardDone: { opacity: 0.62, backgroundColor: '#F7FBF8' },
   checkBtn: { padding: 4, marginRight: 4 },
+  menuToggle: { padding: 6 },
+  menuRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F0ECE6',
+  },
+  menuBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: R.pill,
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    backgroundColor: '#FAF8F5',
+  },
+  menuText: { fontFamily: F.sans, fontSize: 11, color: C.ink2, fontWeight: '600' },
   check: {
     width: 24,
     height: 24,
@@ -836,6 +1508,17 @@ const s = StyleSheet.create({
     borderRadius: R.pill,
   },
   streakText: { fontFamily: F.sans, fontSize: 11, color: '#D97706', fontWeight: '600' },
+  auditCard: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    padding: 14,
+    marginBottom: 14,
+  },
+  auditHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
+  auditTitle: { fontFamily: F.sans, fontSize: 13, color: '#92400E', fontWeight: '700' },
+  auditText: { fontFamily: F.sansRegular, fontSize: 12, color: '#78350F', lineHeight: 18 },
   periodSection: { marginBottom: 20 },
   periodHeader: {
     flexDirection: 'row',
@@ -1030,4 +1713,100 @@ const s = StyleSheet.create({
     marginTop: 12,
     fontStyle: 'italic',
   },
+  headerIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#ECE5DB',
+  },
+  secondaryActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    backgroundColor: '#FAF8F5',
+  },
+  secondaryActionText: { fontFamily: F.sans, fontSize: 13, color: C.ink2, fontWeight: '600' },
+  modalError: {
+    fontFamily: F.sansRegular,
+    fontSize: 12,
+    color: C.danger,
+    backgroundColor: '#FDECEC',
+    padding: 10,
+    borderRadius: 10,
+    marginBottom: 8,
+  },
+  modalSub: {
+    fontFamily: F.sansRegular,
+    fontSize: 12.5,
+    color: C.ink2,
+    marginBottom: 4,
+  },
+  suggestionsSection: { marginTop: 18, marginBottom: 6 },
+  suggestionsHeader: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 10 },
+  suggestionsTitle: { fontFamily: F.sans, fontSize: 14, color: C.ink, fontWeight: '700', flex: 1 },
+  suggestionCard: {
+    width: 136,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#ECE5DB',
+  },
+  suggestionImg: {
+    width: '100%',
+    height: 78,
+    borderRadius: 10,
+    backgroundColor: '#F3EFEA',
+    marginBottom: 7,
+  },
+  suggestionTitle: {
+    fontFamily: F.sans,
+    fontSize: 11.5,
+    color: C.ink,
+    fontWeight: '600',
+    lineHeight: 15,
+    minHeight: 30,
+  },
+  suggestionPrice: { fontFamily: F.sans, fontSize: 12, color: C.sage, fontWeight: '700', marginTop: 3 },
+  suggestionActions: { flexDirection: 'row', gap: 6, marginTop: 8 },
+  suggestionAddBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#EDF5EF',
+  },
+  suggestionAddText: { fontFamily: F.mono, fontSize: 9.5, color: C.sage, fontWeight: '700' },
+  archivedSection: {
+    marginTop: 22,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#ECE5DB',
+    padding: 14,
+  },
+  archivedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
+  archivedName: { flex: 1, fontFamily: F.sans, fontSize: 13, color: C.ink, fontWeight: '600' },
+  archivedBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: R.pill,
+    backgroundColor: '#F8F6F2',
+    borderWidth: 1,
+    borderColor: '#ECE5DB',
+  },
+  archivedBtnText: { fontFamily: F.sans, fontSize: 11.5, color: C.sage, fontWeight: '600' },
 });

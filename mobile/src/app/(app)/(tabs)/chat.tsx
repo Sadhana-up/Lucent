@@ -19,8 +19,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import * as Clipboard from 'expo-clipboard';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { RequireAuth } from '../../../components/lucent/require-auth';
 import { BottomSheetModal } from '../../../components/lucent/keyboard';
 import { API_URL } from '../../../lib/auth-client';
 import { useCart } from '../../../lib/cart-context';
@@ -73,11 +75,21 @@ const QUICK_PROMPTS = [
   'Recommend soothing botanicals for acne',
 ];
 
-export default function ChatScreen() {
+export default function ChatRoute() {
+  return (
+    <RequireAuth next="/(app)/(tabs)/chat">
+      <ChatScreen />
+    </RequireAuth>
+  );
+}
+
+function ChatScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const listRef = useRef<FlatList>(null);
   const turnRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [previewSlug, setPreviewSlug] = useState<string | null>(null);
@@ -94,12 +106,15 @@ export default function ChatScreen() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   useEffect(() => {
+    mountedRef.current = true;
     const show = Keyboard.addListener('keyboardDidShow', () => {
       setKeyboardOpen(true);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 120);
     });
     const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
     return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
       show.remove();
       hide.remove();
     };
@@ -116,6 +131,7 @@ export default function ChatScreen() {
   };
 
   const startNewChat = () => {
+    if (loading || loadingHistory) return;
     setSessionId(null);
     setMessages([WELCOME_MESSAGE]);
     setAttachments([]);
@@ -241,7 +257,8 @@ export default function ChatScreen() {
       setPreviewSlug(slug);
       return;
     }
-    void Linking.openURL(href.startsWith('http') ? href : `${API_URL}${href}`).catch(() => {});
+    if (!/^https?:\/\//i.test(href)) return;
+    void Linking.openURL(href).catch(() => {});
   };
 
   const sendMessage = async (textToSend?: string) => {
@@ -274,6 +291,8 @@ export default function ChatScreen() {
 
     setMessages((prev) => [...prev, userMsg, botMsg]);
     setLoading(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     const updateBot = (fn: (m: ChatMessage) => Partial<ChatMessage>) =>
       setMessages((prev) => prev.map((m) => (m.id === botId ? { ...m, ...fn(m) } : m)));
@@ -284,19 +303,42 @@ export default function ChatScreen() {
         sessionId,
         {
           onSession: setSessionId,
-          onReasoning: (chunk) => updateBot((m) => ({ reasoning: (m.reasoning ?? '') + chunk })),
-          onAnswer: (chunk) => updateBot((m) => ({ text: m.text + chunk })),
+          onReasoning: (chunk) => {
+            if (mountedRef.current) updateBot((m) => ({ reasoning: (m.reasoning ?? '') + chunk }));
+          },
+          onAnswer: (chunk) => {
+            if (mountedRef.current) updateBot((m) => ({ text: m.text + chunk }));
+          },
         },
-        images.map(({ mime_type, data }) => ({ mime_type, data }))
+        images.map(({ mime_type, data }) => ({ mime_type, data })),
+        controller.signal
       );
 
-      if (error) updateBot((m) => ({ text: m.text || `⚠ ${error}` }));
-      else updateBot((m) => ({ text: m.text || '⚠ The assistant returned an empty response.' }));
+      if (error) {
+        updateBot((m) => ({
+          text: m.text ? `${m.text}\n\n⚠ ${error}` : `⚠ ${error}`,
+        }));
+      } else if (controller.signal.aborted) {
+        if (mountedRef.current) {
+          updateBot((m) => ({ text: m.text || 'Generation stopped.' }));
+        }
+      } else {
+        updateBot((m) => ({
+          text: m.text || '⚠ The assistant returned an empty response.',
+        }));
+      }
+    } catch {
+      updateBot((m) => ({
+        text: m.text ? `${m.text}\n\n⚠ The connection was interrupted.` : '⚠ The connection was interrupted.',
+      }));
     } finally {
-      updateBot(() => ({ streaming: false }));
-      setLoading(false);
-      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
-      void refreshSessions();
+      if (abortRef.current === controller) abortRef.current = null;
+      if (mountedRef.current) {
+        updateBot(() => ({ streaming: false }));
+        setLoading(false);
+        setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+        void refreshSessions();
+      }
     }
   };
 
@@ -365,9 +407,25 @@ export default function ChatScreen() {
             </Text>
           )}
           {!!item.text && (
-            <Text style={[s.timestamp, isUser ? s.timestampUser : s.timestampBot]}>
-              {item.timestamp}
-            </Text>
+            <View style={s.msgFooter}>
+              <Text style={[s.timestamp, isUser ? s.timestampUser : s.timestampBot]}>
+                {item.timestamp}
+              </Text>
+              {!isUser && !item.streaming && (
+                <Pressable
+                  onPress={() => {
+                    void Clipboard.setStringAsync(item.text).catch(() => undefined);
+                    void Haptics.selectionAsync().catch(() => {});
+                  }}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy message"
+                  style={s.copyBtn}
+                >
+                  <Feather name="copy" size={12} color={C.muted} />
+                </Pressable>
+              )}
+            </View>
           )}
         </View>
       </View>
@@ -385,7 +443,7 @@ export default function ChatScreen() {
       {/* Top Header */}
       <View style={s.header}>
         <View>
-          <Text style={s.eyebrow}>AI DERMATOLOGICAL ADVISOR</Text>
+          <Text style={s.eyebrow}>AI SKIN ADVISOR</Text>
           <Text style={s.title}>Botanical Intelligence</Text>
         </View>
         <View style={s.headerActions}>
@@ -398,9 +456,10 @@ export default function ChatScreen() {
             <Feather name="menu" size={16} color={C.ink2} />
           </Pressable>
           <Pressable
-            style={s.clearBtn}
+            style={[s.clearBtn, (loading || loadingHistory) && { opacity: 0.4 }]}
             hitSlop={6}
             accessibilityLabel="New chat"
+            disabled={loading || loadingHistory}
             onPress={startNewChat}
           >
             <Feather name="plus" size={16} color={C.ink2} />
@@ -508,16 +567,32 @@ export default function ChatScreen() {
             setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 300);
           }}
         />
-        <Pressable
-          style={[s.sendBtn, (!inputText.trim() && attachments.length === 0) || loading || loadingHistory ? s.sendBtnDisabled : null]}
-          disabled={(!inputText.trim() && attachments.length === 0) || loading || loadingHistory}
-          hitSlop={4}
-          accessibilityLabel="Send message"
-          onPress={() => sendMessage()}
-        >
-          <Feather name="arrow-up" size={18} color="#FFFFFF" />
-        </Pressable>
+        {loading ? (
+          <Pressable
+            style={[s.sendBtn, s.stopBtn]}
+            hitSlop={4}
+            accessibilityLabel="Stop generating"
+            accessibilityRole="button"
+            onPress={() => abortRef.current?.abort()}
+          >
+            <Feather name="square" size={14} color="#FFFFFF" />
+          </Pressable>
+        ) : (
+          <Pressable
+            style={[s.sendBtn, (!inputText.trim() && attachments.length === 0) || loadingHistory ? s.sendBtnDisabled : null]}
+            disabled={(!inputText.trim() && attachments.length === 0) || loadingHistory}
+            hitSlop={4}
+            accessibilityLabel="Send message"
+            accessibilityRole="button"
+            onPress={() => sendMessage()}
+          >
+            <Feather name="arrow-up" size={18} color="#FFFFFF" />
+          </Pressable>
+        )}
       </View>
+      <Text style={s.disclaimer}>
+        General skincare guidance only — not a diagnosis or substitute for a doctor.
+      </Text>
 
       {/* Chat history drawer */}
       <Modal
@@ -624,7 +699,7 @@ export default function ChatScreen() {
         onClose={() => setPreviewSlug(null)}
         onViewDetails={(slug) => {
           setPreviewSlug(null);
-          router.push(`/product/${slug}`);
+          router.push({ pathname: '/(app)/product/[slug]', params: { slug } } as never);
         }}
       />
     </KeyboardAvoidingView>
@@ -743,6 +818,24 @@ const s = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: C.cream,
+  },
+  msgFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 2,
+  },
+  copyBtn: { padding: 2 },
+  stopBtn: { backgroundColor: C.ink },
+  disclaimer: {
+    fontFamily: F.sansRegular,
+    fontSize: 10.5,
+    color: C.muted,
+    textAlign: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    marginTop: -2,
   },
   header: {
     flexDirection: 'row',
