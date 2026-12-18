@@ -10,6 +10,7 @@ import {
   Bell,
   CheckCircle2,
   ChevronDown,
+  Download,
   Heart,
   LayoutDashboard,
   LogOut,
@@ -234,6 +235,16 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
             </span>
           </div>
           <div className="hidden shrink-0 items-center gap-4 sm:flex">
+            <Link
+              href="/download"
+              className="inline-flex items-center gap-1.5 opacity-90 transition-opacity hover:opacity-100 hover:underline underline-offset-4"
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              Get Android App
+            </Link>
+            <span className="opacity-30" aria-hidden="true">
+              |
+            </span>
             <Link
               href="/shop/orders"
               className="opacity-85 transition-opacity hover:opacity-100 hover:underline underline-offset-4"
@@ -762,6 +773,26 @@ export function StoreNavbar({ className = "", transparentOnTop = false }: StoreN
                     </Link>
                   );
                 })}
+
+                <Link
+                  href="/download"
+                  onClick={closeMenus}
+                  aria-current={pathname === "/download" ? "page" : undefined}
+                  className={cn(
+                    "mt-2 flex min-h-11 items-center justify-between rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors",
+                    pathname === "/download"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-primary/25 bg-primary/8 text-primary-deep hover:bg-primary/12",
+                  )}
+                >
+                  <span className="flex items-center gap-2">
+                    <Download className="size-4" aria-hidden="true" />
+                    Get Android App
+                  </span>
+                  <span className="rounded-full bg-card px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary">
+                    APK
+                  </span>
+                </Link>
               </nav>
 
               <div className="mt-4 flex items-center justify-between rounded-2xl border border-border bg-card px-4 py-2.5">

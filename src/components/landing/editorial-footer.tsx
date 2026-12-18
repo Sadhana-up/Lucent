@@ -27,6 +27,7 @@ const FOOTER_COLUMNS = [
   {
     heading: "Care & Guidance",
     links: [
+      { label: "Get Android App", href: "/download" },
       { label: "AI Skin Consult", href: "/chat" },
       { label: "AM/PM Routine Builder", href: "/shop/routine" },
       { label: "Member Dashboard", href: "/shop/dashboard" },
