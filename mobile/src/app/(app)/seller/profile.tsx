@@ -17,13 +17,23 @@ import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { ErrorState } from '../../../components/lucent/ui';
+import { RequireAuth } from '../../../components/lucent/require-auth';
 import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, resolveImageUrl } from '../../../lib/api';
+import { API_URL } from '../../../lib/auth-client';
 import { SellerProfile } from '../../../lib/types';
 
 type ImageKind = 'logo' | 'banner';
 
-export default function SellerProfileScreen() {
+export default function SellerProfileRoute() {
+  return (
+    <RequireAuth next="/(app)/seller/profile">
+      <SellerProfileScreen />
+    </RequireAuth>
+  );
+}
+
+function SellerProfileScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
@@ -57,8 +67,12 @@ export default function SellerProfileScreen() {
           setLogo(res.data.logo || '');
           setBanner(res.data.banner || '');
           setLoadError('');
+        } else if (res.error) {
+          setLoadError(res.error);
         } else {
-          setLoadError(res.error || 'Could not load your store settings.');
+          // Signed in with no seller profile yet — allow creating one from this screen.
+          setProfile(null);
+          setLoadError('');
         }
       })
       .catch(() => {
@@ -190,7 +204,9 @@ export default function SellerProfileScreen() {
               <View style={s.statusCard}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.statusTitle}>{profile.storeName}</Text>
-                  <Text style={s.statusSub}>lucent.app/shop/{profile.storeSlug}</Text>
+                  <Text style={s.statusSub}>
+                    {API_URL.replace(/^https?:\/\//, '').replace(/\/$/, '')}/shops/{profile.storeSlug}
+                  </Text>
                 </View>
                 <View style={[s.badge, profile.isVerified ? s.badgeVerified : s.badgePending]}>
                   <Feather

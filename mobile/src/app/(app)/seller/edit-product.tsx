@@ -18,19 +18,50 @@ import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { ErrorState } from '../../../components/lucent/ui';
+import { RequireAuth } from '../../../components/lucent/require-auth';
 import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, resolveImageUrl } from '../../../lib/api';
 import { Category } from '../../../lib/types';
 
-const SKIN_OPTIONS = ['All Skin Types', 'Oily', 'Dry', 'Combination', 'Sensitive', 'Normal'];
-const STATUS_OPTIONS = ['ACTIVE', 'DRAFT', 'ARCHIVED'];
+const SKIN_OPTIONS = [
+  { id: 'all', label: 'All Skin Types' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'dry', label: 'Dry' },
+  { id: 'oily', label: 'Oily' },
+  { id: 'combination', label: 'Combination' },
+  { id: 'sensitive', label: 'Sensitive' },
+];
+const STATUS_OPTIONS = ['ACTIVE', 'DRAFT', 'OUT_OF_STOCK'];
 
-export default function EditProductScreen() {
+function parseSkinTypes(value?: string | null): string[] {
+  const tokens = String(value ?? '')
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  if (tokens.some((t) => t === 'all' || t === 'all skin types')) return ['all'];
+  return tokens.filter((t) => SKIN_OPTIONS.some((o) => o.id === t));
+}
+
+export default function EditProductRoute() {
+  const params = useLocalSearchParams<{ slug?: string }>();
+  const slug = Array.isArray(params.slug) ? params.slug[0] : params.slug;
+  const next = slug
+    ? `/(app)/seller/edit-product?slug=${encodeURIComponent(slug)}`
+    : '/(app)/seller/edit-product';
+  return (
+    <RequireAuth next={next}>
+      <EditProductScreen />
+    </RequireAuth>
+  );
+}
+
+function EditProductScreen() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
   const [categories, setCategories] = useState<Category[]>([]);
+  const [sellerVerified, setSellerVerified] = useState(false);
   const [loading, setLoading] = useState(Boolean(slug));
   const [loadError, setLoadError] = useState(slug ? '' : 'Missing product reference.');
   const [reloadKey, setReloadKey] = useState(0);
@@ -40,12 +71,13 @@ export default function EditProductScreen() {
   const [discountPrice, setDiscountPrice] = useState('');
   const [stock, setStock] = useState('0');
   const [categoryId, setCategoryId] = useState('');
-  const [skinType, setSkinType] = useState('All Skin Types');
+  const [skinTypes, setSkinTypes] = useState<string[]>([]);
   const [skinConcerns, setSkinConcerns] = useState('');
   const [ingredients, setIngredients] = useState('');
   const [usageInstructions, setUsageInstructions] = useState('');
   const [status, setStatus] = useState('DRAFT');
-  const [imageUrl, setImageUrl] = useState('');
+  const [images, setImages] = useState<string[]>([]);
+  const [imagesChanged, setImagesChanged] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -53,10 +85,11 @@ export default function EditProductScreen() {
   useEffect(() => {
     if (!slug) return;
     let alive = true;
-    Promise.all([api.getCategories(), api.getProduct(slug)])
-      .then(([catRes, prodRes]) => {
+    Promise.all([api.getCategories(), api.getProduct(slug), api.getSellerProfile()])
+      .then(([catRes, prodRes, profRes]) => {
         if (!alive) return;
         if (catRes.data) setCategories(catRes.data);
+        setSellerVerified(Boolean(profRes.data?.isVerified));
         if (prodRes.data) {
           const p = prodRes.data;
           setTitle(p.title);
@@ -65,13 +98,20 @@ export default function EditProductScreen() {
           setDiscountPrice(p.discountPrice != null ? String(p.discountPrice) : '');
           setStock(String(p.stock));
           setCategoryId(p.categoryId || '');
-          setSkinType(p.skinType || 'All Skin Types');
+          setSkinTypes(parseSkinTypes(p.skinType));
           setSkinConcerns(p.skinConcerns || '');
           setIngredients(p.ingredients || '');
           setUsageInstructions(p.usageInstructions || '');
           setStatus(p.status || 'DRAFT');
-          const primary = p.images?.find((i) => i.isPrimary)?.url || p.images?.[0]?.url || '';
-          setImageUrl(primary);
+          const sorted = [...(p.images || [])].sort(
+            (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+          );
+          const ordered = [
+            ...sorted.filter((i) => i.isPrimary),
+            ...sorted.filter((i) => !i.isPrimary),
+          ];
+          setImages(ordered.map((i) => i.url).filter(Boolean));
+          setImagesChanged(false);
           setLoadError('');
         } else {
           setLoadError(prodRes.error || 'Could not load this formulation.');
@@ -89,35 +129,44 @@ export default function EditProductScreen() {
   }, [slug, reloadKey]);
 
   const handlePickImage = async () => {
+    const remaining = 5 - images.length;
+    if (remaining <= 0) return;
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Permission Needed', 'Please allow photo library access to upload a product image.');
+      Alert.alert('Permission Needed', 'Please allow photo library access to upload product images.');
       return;
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
+      allowsMultipleSelection: true,
+      selectionLimit: remaining,
       quality: 0.85,
     });
 
-    if (result.canceled || !result.assets?.[0]) return;
-    const asset = result.assets[0];
+    if (result.canceled || !result.assets?.length) return;
     setUploading(true);
     setError('');
 
     try {
-      const formData = new FormData();
-      formData.append('file', {
-        uri: asset.uri,
-        name: asset.fileName || `product-${Date.now()}.jpg`,
-        type: asset.mimeType || 'image/jpeg',
-      } as any);
-
-      const res = await api.uploadImage(formData);
-      if (res.error) setError(res.error);
-      else if (res.data?.url) setImageUrl(res.data.url);
+      const uploaded = [...images];
+      for (const asset of result.assets.slice(0, remaining)) {
+        if (uploaded.length >= 5) break;
+        const formData = new FormData();
+        formData.append('file', {
+          uri: asset.uri,
+          name: asset.fileName || `product-${Date.now()}.jpg`,
+          type: asset.mimeType || 'image/jpeg',
+        } as any);
+        const res = await api.uploadImage(formData);
+        if (res.error) {
+          setError(res.error);
+          break;
+        }
+        if (res.data?.url) uploaded.push(res.data.url);
+      }
+      setImages(uploaded.slice(0, 5));
+      setImagesChanged(true);
     } catch (e: any) {
       setError(e?.message || 'Failed to upload image.');
     } finally {
@@ -132,10 +181,31 @@ export default function EditProductScreen() {
       setError('Title, description, and price are required.');
       return;
     }
+    if (status === 'ACTIVE' && !sellerVerified) {
+      setError('Your store is pending verification. Save as Draft or Out of Stock until approved.');
+      return;
+    }
 
     const numPrice = parseFloat(price);
     if (isNaN(numPrice) || numPrice <= 0) {
       setError('Please enter a valid price in NPR.');
+      return;
+    }
+    let numDiscount: number | null = null;
+    if (discountPrice.trim()) {
+      numDiscount = parseFloat(discountPrice);
+      if (isNaN(numDiscount) || numDiscount <= 0) {
+        setError('Discount price must be a positive number.');
+        return;
+      }
+      if (numDiscount >= numPrice) {
+        setError('Discount price must be less than the regular price.');
+        return;
+      }
+    }
+    const numStock = stock.trim() === '' ? 0 : Number(stock);
+    if (!Number.isInteger(numStock) || numStock < 0) {
+      setError('Stock must be a whole number of 0 or more.');
       return;
     }
 
@@ -145,16 +215,17 @@ export default function EditProductScreen() {
         title: title.trim(),
         description: description.trim(),
         price: numPrice,
-        discountPrice: discountPrice.trim() ? parseFloat(discountPrice) : null,
-        stock: parseInt(stock, 10) || 0,
+        discountPrice: numDiscount,
+        stock: numStock,
         categoryId: categoryId || null,
-        skinType: skinType || null,
+        skinType: skinTypes.length ? skinTypes.join(', ') : null,
         skinConcerns: skinConcerns.trim() || null,
         ingredients: ingredients.trim() || null,
         usageInstructions: usageInstructions.trim() || null,
         status,
       };
-      if (imageUrl.trim()) payload.images = [imageUrl.trim()];
+      // Preserve existing gallery (and sort order) unless the merchant changed it.
+      if (imagesChanged) payload.images = images;
 
       const res = await api.updateProduct(slug, payload);
       if (res.error) {
@@ -232,12 +303,28 @@ export default function EditProductScreen() {
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 40 }}
       >
         <Text style={s.label}>LISTING STATUS</Text>
+        {!sellerVerified && (
+          <Text style={s.pendingHint}>
+            Your store is pending verification — choose Draft or Out of Stock until approved.
+          </Text>
+        )}
         <View style={s.pillRow}>
           {STATUS_OPTIONS.map((st) => {
             const sel = status === st;
+            const locked = st === 'ACTIVE' && !sellerVerified;
             return (
-              <Pressable key={st} style={[s.pill, sel && s.pillActive]} onPress={() => setStatus(st)}>
-                <Text style={[s.pillText, sel && s.pillTextActive]}>{st}</Text>
+              <Pressable
+                key={st}
+                style={[s.pill, sel && s.pillActive, locked && { opacity: 0.45 }]}
+                onPress={() => {
+                  if (locked) {
+                    setStatus('DRAFT');
+                    return;
+                  }
+                  setStatus(st);
+                }}
+              >
+                <Text style={[s.pillText, sel && s.pillTextActive]}>{st.replace('_', ' ')}</Text>
               </Pressable>
             );
           })}
@@ -277,25 +364,52 @@ export default function EditProductScreen() {
             <TextInput style={s.input} keyboardType="numeric" value={stock} onChangeText={setStock} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={s.label}>PRODUCT IMAGE</Text>
-            <Pressable style={s.uploadBtn} onPress={handlePickImage} disabled={uploading}>
+            <Text style={s.label}>PRODUCT IMAGES ({images.length}/5)</Text>
+            <Pressable
+              style={s.uploadBtn}
+              onPress={handlePickImage}
+              disabled={uploading || images.length >= 5}
+            >
               {uploading ? (
                 <ActivityIndicator size="small" color={C.sage} />
               ) : (
                 <>
                   <Feather name="upload" size={15} color={C.sage} />
-                  <Text style={s.uploadBtnText}>{imageUrl ? 'Replace Photo' : 'Upload Photo'}</Text>
+                  <Text style={s.uploadBtnText}>
+                    {images.length >= 5 ? 'Limit reached' : images.length ? 'Add Photos' : 'Upload Photos'}
+                  </Text>
                 </>
               )}
             </Pressable>
           </View>
         </View>
 
-        {!!imageUrl && (
-          <View style={s.previewBox}>
-            <Image source={{ uri: resolveImageUrl(imageUrl) }} style={s.previewImg} resizeMode="cover" />
-            <Text style={s.previewUrl} numberOfLines={1}>{imageUrl}</Text>
-          </View>
+        {images.length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
+            <View style={s.imageRow}>
+              {images.map((url, idx) => (
+                <View key={`${url}-${idx}`} style={s.thumbBox}>
+                  <Image source={{ uri: resolveImageUrl(url) }} style={s.previewImg} resizeMode="cover" />
+                  {idx === 0 && (
+                    <View style={s.primaryBadge}>
+                      <Text style={s.primaryBadgeText}>MAIN</Text>
+                    </View>
+                  )}
+                  <Pressable
+                    style={s.thumbRemove}
+                    onPress={() => {
+                      setImages((prev) => prev.filter((_, i) => i !== idx));
+                      setImagesChanged(true);
+                    }}
+                    hitSlop={6}
+                    accessibilityLabel="Remove image"
+                  >
+                    <Feather name="x" size={11} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
         )}
 
         <Text style={s.label}>CATEGORY</Text>
@@ -317,18 +431,28 @@ export default function EditProductScreen() {
         </ScrollView>
 
         <Text style={s.label}>SKIN TYPE COMPATIBILITY</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-          <View style={s.pillRow}>
-            {SKIN_OPTIONS.map((st) => {
-              const sel = skinType === st;
-              return (
-                <Pressable key={st} style={[s.pill, sel && s.pillActive]} onPress={() => setSkinType(st)}>
-                  <Text style={[s.pillText, sel && s.pillTextActive]}>{st}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </ScrollView>
+        <View style={[s.pillRow, { flexWrap: 'wrap', marginBottom: 12 }]}>
+          {SKIN_OPTIONS.map((opt) => {
+            const sel = skinTypes.includes(opt.id);
+            return (
+              <Pressable
+                key={opt.id}
+                style={[s.pill, sel && s.pillActive]}
+                onPress={() =>
+                  setSkinTypes((prev) => {
+                    if (opt.id === 'all') return prev.includes('all') ? [] : ['all'];
+                    const withoutAll = prev.filter((t) => t !== 'all');
+                    return withoutAll.includes(opt.id)
+                      ? withoutAll.filter((t) => t !== opt.id)
+                      : [...withoutAll, opt.id];
+                  })
+                }
+              >
+                <Text style={[s.pillText, sel && s.pillTextActive]}>{opt.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
         <Text style={s.label}>TARGETED SKIN CONCERNS</Text>
         <TextInput style={s.input} value={skinConcerns} onChangeText={setSkinConcerns} />
@@ -397,6 +521,29 @@ const s = StyleSheet.create({
   },
   previewImg: { width: 44, height: 44, borderRadius: 8, backgroundColor: '#F3EFEA' },
   previewUrl: { flex: 1, fontFamily: F.sansRegular, fontSize: 12, color: C.ink2 },
+  imageRow: { flexDirection: 'row', gap: 10, paddingVertical: 2 },
+  thumbBox: { position: 'relative' },
+  thumbRemove: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: C.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBadge: {
+    position: 'absolute',
+    bottom: 2,
+    left: 2,
+    backgroundColor: 'rgba(26,29,33,0.75)',
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  primaryBadgeText: { fontFamily: F.mono, fontSize: 7, color: '#FFFFFF', fontWeight: '700' },
   pillRow: { flexDirection: 'row', gap: 8 },
   pill: {
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: R.pill,
@@ -415,4 +562,13 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', marginTop: 22,
   },
   saveBtnText: { color: '#FFFFFF', fontFamily: F.sans, fontSize: 14, fontWeight: '600' },
+  pendingHint: {
+    fontFamily: F.sansRegular,
+    fontSize: 12,
+    color: '#92400E',
+    backgroundColor: '#FEF3C7',
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 10,
+  },
 });
