@@ -18,25 +18,45 @@ import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
 import { Logo } from '../../../components/lucent/ui';
+import { RequireAuth } from '../../../components/lucent/require-auth';
 import { BottomSheetModal, KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { authClient } from '../../../lib/auth-client';
+import { unregisterPushTokenAsync } from '../../../lib/push';
 import {
+  AdminProduct,
+  AdminReview,
   AdminStats,
   AuditEntry,
   Category,
   Order,
   Product,
+  Recommendation,
   SellerOrder,
   SellerProfile,
   UserProfile,
   UserSummary,
 } from '../../../lib/types';
 
-const SKIN_TYPES = ['Normal', 'Oily', 'Dry', 'Combination', 'Sensitive', 'Acne-Prone'];
+const SKIN_TYPES = [
+  { id: 'normal', label: 'Normal' },
+  { id: 'oily', label: 'Oily' },
+  { id: 'dry', label: 'Dry' },
+  { id: 'combination', label: 'Combination' },
+  { id: 'sensitive', label: 'Sensitive' },
+  { id: 'acne-prone', label: 'Acne-Prone' },
+];
 const RECENT_WINDOW_START = Date.now() - 30 * 86_400_000;
 
-export default function DashboardScreen() {
+export default function DashboardRoute() {
+  return (
+    <RequireAuth next="/(app)/(tabs)/dashboard">
+      <DashboardScreen />
+    </RequireAuth>
+  );
+}
+
+function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { data: session, refetch: refetchSession } = authClient.useSession();
@@ -49,9 +69,15 @@ export default function DashboardScreen() {
     userRole === 'admin' ? 'admin' : userRole === 'seller' ? 'seller' : 'customer'
   );
 
+  useEffect(() => {
+    setActiveTab(userRole === 'admin' ? 'admin' : userRole === 'seller' ? 'seller' : 'customer');
+  }, [userRole]);
+
   // Customer Data
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
+  const [customerOrdersTotal, setCustomerOrdersTotal] = useState(0);
+  const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [selectedSkinType, setSelectedSkinType] = useState<string>('');
   const [savingSkin, setSavingSkin] = useState(false);
   const [storeModalOpen, setStoreModalOpen] = useState(false);
@@ -73,9 +99,11 @@ export default function DashboardScreen() {
   const [adminSellers, setAdminSellers] = useState<SellerProfile[]>([]);
   const [adminCategories, setAdminCategories] = useState<Category[]>([]);
   const [adminOrders, setAdminOrders] = useState<Order[]>([]);
+  const [adminProducts, setAdminProducts] = useState<AdminProduct[]>([]);
+  const [adminReviews, setAdminReviews] = useState<AdminReview[]>([]);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [adminSubTab, setAdminSubTab] = useState<
-    'analytics' | 'orders' | 'sellers' | 'users' | 'categories' | 'audit'
+    'analytics' | 'orders' | 'sellers' | 'users' | 'categories' | 'products' | 'reviews' | 'audit'
   >('analytics');
   const [userSearch, setUserSearch] = useState('');
   const [newCatModalOpen, setNewCatModalOpen] = useState(false);
@@ -87,6 +115,15 @@ export default function DashboardScreen() {
   const [banReasonInput, setBanReasonInput] = useState('');
   const [impersonating, setImpersonating] = useState<string | null>(null);
 
+  // Admin order editor modal
+  const [adminOrderEdit, setAdminOrderEdit] = useState<Order | null>(null);
+  const [aoStatus, setAoStatus] = useState('PENDING');
+  const [aoPayment, setAoPayment] = useState('UNPAID');
+  const [aoRefund, setAoRefund] = useState('NONE');
+  const [aoTracking, setAoTracking] = useState('');
+  const [aoCarrier, setAoCarrier] = useState('');
+  const [aoNote, setAoNote] = useState('');
+
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
@@ -94,36 +131,57 @@ export default function DashboardScreen() {
   const loadAllData = useCallback(async () => {
     let firstError = '';
     try {
-      const [profRes, ordersRes] = await Promise.all([api.getProfile(), api.getOrders()]);
+      const [profRes, ordersRes, recRes] = await Promise.all([
+        api.getProfile(),
+        api.getOrdersPage(1, 5),
+        api.getRecommendations(6),
+      ]);
       if (profRes.error) firstError = firstError || profRes.error;
       if (ordersRes.error) firstError = firstError || ordersRes.error;
       if (profRes.data) {
         setProfile(profRes.data);
-        setSelectedSkinType(profRes.data.skinType || '');
+        setSelectedSkinType((profRes.data.skinType || '').trim().toLowerCase());
       }
-      if (ordersRes.data) setCustomerOrders(ordersRes.data);
+      if (!ordersRes.error) {
+        setCustomerOrders(ordersRes.data);
+        setCustomerOrdersTotal(ordersRes.total);
+      }
+      if (recRes.data) setRecommendations(recRes.data.recommendations.slice(0, 4));
 
       if (userRole === 'seller' || userRole === 'admin') {
-        const [sProfRes, prodRes, sOrdersRes] = await Promise.all([
-          api.getSellerProfile(),
-          api.getSellerProducts({ limit: 100 }),
-          api.getSellerOrders(),
-        ]);
-        firstError = firstError || sProfRes.error || prodRes.error || sOrdersRes.error || '';
-        if (sProfRes.data) setSellerProfile(sProfRes.data);
-        if (prodRes.data) setSellerProducts(prodRes.data);
-        if (sOrdersRes.data) setSellerOrders(sOrdersRes.data);
+        const sProfRes = await api.getSellerProfile();
+        if (sProfRes.data) {
+          setSellerProfile(sProfRes.data);
+          const [prodRes, sOrdersRes] = await Promise.all([
+            api.getSellerProducts({ limit: 100 }),
+            api.getSellerOrders(),
+          ]);
+          firstError = firstError || prodRes.error || sOrdersRes.error || '';
+          if (prodRes.data) setSellerProducts(prodRes.data);
+          if (sOrdersRes.data) setSellerOrders(sOrdersRes.data);
+        } else if (userRole === 'seller') {
+          firstError = firstError || sProfRes.error || '';
+          setSellerProfile(null);
+        } else {
+          // Admins without their own storefront use the admin tools instead.
+          setSellerProfile(null);
+          setSellerProducts([]);
+          setSellerOrders([]);
+        }
       }
 
       if (userRole === 'admin') {
-        const [statRes, usersRes, sellersRes, catsRes, aOrdersRes, auditRes] = await Promise.all([
-          api.getAdminStats(),
-          api.getAdminUsers(),
-          api.getAdminSellers(),
-          api.getCategories(),
-          api.getAdminOrders(),
-          api.getAuditLog(),
-        ]);
+        const [statRes, usersRes, sellersRes, catsRes, aOrdersRes, auditRes, prodRes, reviewRes] =
+          await Promise.all([
+            api.getAdminStats(),
+            api.getAdminUsers(),
+            api.getAdminSellers(),
+            api.getCategories(true),
+            api.getAdminOrders(),
+            api.getAuditLog(),
+            api.getAdminProducts(),
+            api.getAdminReviews(),
+          ]);
         firstError =
           firstError ||
           statRes.error ||
@@ -132,6 +190,8 @@ export default function DashboardScreen() {
           catsRes.error ||
           aOrdersRes.error ||
           auditRes.error ||
+          prodRes.error ||
+          reviewRes.error ||
           '';
         if (statRes.data) setAdminStats(statRes.data);
         if (usersRes.data) setAdminUsers(usersRes.data);
@@ -139,6 +199,8 @@ export default function DashboardScreen() {
         if (catsRes.data) setAdminCategories(catsRes.data);
         if (aOrdersRes.data) setAdminOrders(aOrdersRes.data);
         if (auditRes.data?.entries) setAuditEntries(auditRes.data.entries);
+        setAdminProducts(prodRes.data ?? []);
+        setAdminReviews(reviewRes.data ?? []);
       }
     } catch (e) {
       console.error('Error loading dashboard data:', e);
@@ -150,10 +212,11 @@ export default function DashboardScreen() {
     }
   }, [userRole]);
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch
-    void loadAllData();
-  }, [loadAllData]);
+  useFocusEffect(
+    useCallback(() => {
+      void loadAllData();
+    }, [loadAllData]),
+  );
 
   const loadUnread = useCallback(async () => {
     const res = await api.getNotifications({ limit: 1 });
@@ -230,6 +293,7 @@ export default function DashboardScreen() {
         style: 'destructive',
         onPress: async () => {
           await authClient.signOut();
+          await unregisterPushTokenAsync();
           router.replace('/(auth)/sign-in');
         },
       },
@@ -307,8 +371,8 @@ export default function DashboardScreen() {
     }
   };
 
-  // Seller Action: Archive formulation
-  const handleArchiveProduct = (slug: string) => {
+  // Seller Action: Archive formulation (soft delete — hides it from the storefront)
+  const handleArchiveProduct = (slug: string, id: string) => {
     Alert.alert('Archive Formulation', 'Hide this formulation from your active storefront?', [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -317,14 +381,12 @@ export default function DashboardScreen() {
         onPress: async () => {
           setActionLoading(true);
           try {
-            const res = await api.updateProduct(slug, { status: 'ARCHIVED' });
+            const res = await api.deleteProduct(slug);
             if (res.error) {
               Alert.alert('Error', res.error);
               return;
             }
-            setSellerProducts((prev) =>
-              prev.map((p) => (p.slug === slug ? { ...p, status: 'ARCHIVED' } : p))
-            );
+            setSellerProducts((prev) => prev.filter((p) => p.id !== id));
           } catch (e: any) {
             Alert.alert('Error', e?.message || 'Failed to archive formulation.');
           } finally {
@@ -356,6 +418,14 @@ export default function DashboardScreen() {
       if (res.data) {
         setSellerProfile(res.data);
         setStoreModalOpen(false);
+        setNewStoreName('');
+        setNewStoreBio('');
+        setNewStorePhone('98');
+        try {
+          await refetchSession();
+        } catch {
+          // Keep going; the profile exists and the next session refresh picks up the role.
+        }
         setActiveTab('seller');
         void loadAllData();
       }
@@ -403,7 +473,8 @@ export default function DashboardScreen() {
               setActiveTab(
                 targetRole === 'admin' ? 'admin' : targetRole === 'seller' ? 'seller' : 'customer',
               );
-              router.replace('/(app)/(tabs)/dashboard');
+              // Stay on the Account dashboard so the impersonated view is shown
+              // immediately; the dashboard resets its role tab on session change.
             } catch {
               Alert.alert('Impersonation failed', 'Could not start the impersonation session.');
             } finally {
@@ -475,35 +546,50 @@ export default function DashboardScreen() {
     }
   };
 
-  // Admin Action: Update order status
+  // Admin Action: open order editor (status / payment / refund / tracking)
   const handleAdminOrderAction = (ord: Order) => {
-    const options: { text: string; onPress: () => void }[] = [];
-    if (ord.status === 'RETURN_REQUESTED') {
-      options.push({
-        text: 'Approve Return & Refund',
-        onPress: () => {
-          void api.updateAdminOrder(ord.id, { status: 'REFUNDED', paymentStatus: 'REFUNDED' }).then((r) => {
-            if (r.data) setAdminOrders((prev) => prev.map((o) => (o.id === ord.id ? r.data! : o)));
-          });
-        },
-      });
+    setAdminOrderEdit(ord);
+    setAoStatus(ord.status);
+    setAoPayment(ord.paymentStatus);
+    setAoRefund(ord.refundStatus ?? 'NONE');
+    setAoTracking(ord.trackingNumber ?? '');
+    setAoCarrier(ord.carrier ?? ord.trackingCarrier ?? '');
+    setAoNote('');
+  };
+
+  const handleSaveAdminOrder = async () => {
+    if (!adminOrderEdit || actionLoading) return;
+    const data: Parameters<typeof api.updateAdminOrder>[1] = {};
+    if (aoStatus !== adminOrderEdit.status) data.status = aoStatus;
+    if (aoPayment !== adminOrderEdit.paymentStatus) data.paymentStatus = aoPayment;
+    if (aoRefund !== (adminOrderEdit.refundStatus ?? 'NONE')) data.refundStatus = aoRefund;
+    if (aoTracking.trim() !== (adminOrderEdit.trackingNumber ?? '')) {
+      data.trackingNumber = aoTracking.trim();
     }
-    if (ord.status !== 'CANCELLED' && ord.status !== 'DELIVERED' && ord.status !== 'REFUNDED') {
-      options.push({
-        text: 'Mark Delivered',
-        onPress: () => {
-          void api.updateAdminOrder(ord.id, { status: 'DELIVERED' }).then((r) => {
-            if (r.data) setAdminOrders((prev) => prev.map((o) => (o.id === ord.id ? r.data! : o)));
-          });
-        },
-      });
+    const originalCarrier = adminOrderEdit.carrier ?? adminOrderEdit.trackingCarrier ?? '';
+    if (aoCarrier.trim() !== originalCarrier) data.carrier = aoCarrier.trim();
+    if (Object.keys(data).length === 0) {
+      Alert.alert('No changes', 'Update a field before saving.');
+      return;
     }
-    options.push({
-      text: 'View Order Details',
-      onPress: () => router.push(`/(app)/order/${ord.id}` as any),
-    });
-    options.push({ text: 'Cancel', onPress: () => {} });
-    Alert.alert(ord.orderNumber, `Current status: ${ord.status}`, options);
+    data.note = aoNote.trim() || undefined;
+    setActionLoading(true);
+    try {
+      const res = await api.updateAdminOrder(adminOrderEdit.id, data);
+      if (res.error) {
+        Alert.alert('Could not update order', res.error);
+        return;
+      }
+      if (res.data) {
+        setAdminOrders((prev) =>
+          prev.map((o) => (o.id === adminOrderEdit.id ? res.data! : o))
+        );
+        setAdminOrderEdit(null);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   // Admin Action: Create / Toggle Category
@@ -531,13 +617,70 @@ export default function DashboardScreen() {
   };
 
   const handleToggleCategory = async (cat: Category) => {
-    const res = await api.updateCategory(cat.id, { isDisabled: !cat.isDisabled });
+    const nextActive = !(cat.isActive !== false);
+    const res = await api.updateCategory(cat.id, { isActive: nextActive });
+    if (res.error) {
+      Alert.alert('Could not update category', res.error);
+      return;
+    }
     if (res.data) {
-      setAdminCategories((prev) => prev.map((c) => (c.id === cat.id ? { ...c, isDisabled: !cat.isDisabled } : c)));
+      setAdminCategories((prev) => prev.map((c) => (c.id === cat.id ? { ...c, ...res.data! } : c)));
     }
   };
 
+  const handleAdminProductAction = (p: AdminProduct) => {
+    const isActive = p.status === 'ACTIVE';
+    Alert.alert(p.title, `Current status: ${p.status}`, [
+      {
+        text: isActive ? 'Move to Draft' : 'Activate',
+        onPress: async () => {
+          const nextStatus = isActive ? 'DRAFT' : 'ACTIVE';
+          const res = await api.updateAdminProduct({ productId: p.id, status: nextStatus });
+          if (res.error) {
+            Alert.alert('Could not update product', res.error);
+            return;
+          }
+          setAdminProducts((prev) =>
+            prev.map((item) => (item.id === p.id ? { ...item, status: nextStatus } : item))
+          );
+        },
+      },
+      {
+        text: 'Archive',
+        style: 'destructive',
+        onPress: async () => {
+          const res = await api.updateAdminProduct({ productId: p.id, archive: true });
+          if (res.error) {
+            Alert.alert('Could not archive product', res.error);
+            return;
+          }
+          setAdminProducts((prev) => prev.filter((item) => item.id !== p.id));
+        },
+      },
+      { text: 'Close', style: 'cancel' },
+    ]);
+  };
+
+  const handleAdminDeleteReview = (review: AdminReview) => {
+    Alert.alert('Delete review?', `${review.rating}★ on ${review.product?.title ?? 'product'}`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const res = await api.deleteAdminReview(review.id);
+          if (res.error) {
+            Alert.alert('Could not delete review', res.error);
+            return;
+          }
+          setAdminReviews((prev) => prev.filter((r) => r.id !== review.id));
+        },
+      },
+    ]);
+  };
+
   const displayName = profile?.name || user?.name || 'Account';
+  const displayedSkinType = SKIN_TYPES.find((t) => t.id === selectedSkinType)?.label || selectedSkinType;
   const displayEmail = profile?.email || user?.email || '';
   const avatarUrl = profile?.image || user?.image;
   const initial = displayName.trim()?.[0]?.toUpperCase() || displayEmail?.[0]?.toUpperCase() || 'L';
@@ -619,10 +762,18 @@ export default function DashboardScreen() {
             style={s.editProfileMiniBtn}
             onPress={() => router.push('/(app)/profile')}
             hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Edit profile"
           >
             <Feather name="edit-2" size={15} color={C.sage} />
           </Pressable>
-          <Pressable style={s.signOutMiniBtn} onPress={handleSignOut} hitSlop={8}>
+          <Pressable
+            style={s.signOutMiniBtn}
+            onPress={handleSignOut}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Sign out"
+          >
             <Feather name="log-out" size={16} color={C.danger} />
           </Pressable>
         </Pressable>
@@ -686,7 +837,56 @@ export default function DashboardScreen() {
                 <Text style={s.quickTitle}>My Wishlist</Text>
                 <Text style={s.quickSub}>Saved items</Text>
               </Pressable>
+
+              <Pressable style={s.quickCard} onPress={() => router.push('/(app)/addresses')}>
+                <View style={[s.quickIconCircle, { backgroundColor: '#EEF2FF' }]}>
+                  <Feather name="map-pin" size={18} color="#4F46E5" />
+                </View>
+                <Text style={s.quickTitle}>Addresses</Text>
+                <Text style={s.quickSub}>Delivery book</Text>
+              </Pressable>
             </View>
+
+            {/* Profile-driven recommendations */}
+            {recommendations.length > 0 && (
+              <View style={s.sectionCard}>
+                <View style={s.sectionHeaderRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.sectionEyebrow}>FOR YOU</Text>
+                    <Text style={s.sectionTitle}>Recommended Formulations</Text>
+                  </View>
+                  <Pressable style={s.manageLink} onPress={() => router.push('/(app)/(tabs)')}>
+                    <Text style={s.manageLinkText}>Shop all</Text>
+                    <Feather name="arrow-right" size={13} color={C.sage} />
+                  </Pressable>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                  {recommendations.map((rec) => {
+                    const price =
+                      rec.discountPrice != null && rec.discountPrice > 0 ? rec.discountPrice : rec.price;
+                    return (
+                      <Pressable
+                        key={rec.id}
+                        style={s.recCard}
+                        onPress={() =>
+                          router.push(`/(app)/product/${rec.slug}` as never)
+                        }
+                      >
+                        {rec.image ? (
+                          <Image source={{ uri: resolveImageUrl(rec.image) }} style={s.recImage} />
+                        ) : (
+                          <View style={[s.recImage, { alignItems: 'center', justifyContent: 'center' }]}>
+                            <Feather name="droplet" size={20} color={C.sage} />
+                          </View>
+                        )}
+                        <Text style={s.recTitle} numberOfLines={2}>{rec.title}</Text>
+                        <Text style={s.recPrice}>{formatCurrency(price)}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
 
             {/* Skin Profile Config (Persisted via /api/profile) */}
             <View style={s.sectionCard}>
@@ -704,20 +904,20 @@ export default function DashboardScreen() {
 
               <Text style={s.skinSub}>
                 {selectedSkinType
-                  ? `Active skin type: ${selectedSkinType}. Tap to update:`
+                  ? `Active skin type: ${displayedSkinType}. Tap to update:`
                   : 'Select your skin type to personalize recommendations:'}
               </Text>
 
               <View style={s.skinPillRow}>
                 {SKIN_TYPES.map((st) => {
-                  const sel = selectedSkinType === st;
+                  const sel = selectedSkinType === st.id;
                   return (
                     <Pressable
-                      key={st}
+                      key={st.id}
                       style={[s.skinPill, sel && s.skinPillActive]}
-                      onPress={() => handleSelectSkinType(st)}
+                      onPress={() => handleSelectSkinType(st.id)}
                     >
-                      <Text style={[s.skinPillText, sel && s.skinPillTextActive]}>{st}</Text>
+                      <Text style={[s.skinPillText, sel && s.skinPillTextActive]}>{st.label}</Text>
                     </Pressable>
                   );
                 })}
@@ -742,8 +942,17 @@ export default function DashboardScreen() {
               <View style={s.sectionHeaderRow}>
                 <View>
                   <Text style={s.sectionEyebrow}>PURCHASE HISTORY</Text>
-                  <Text style={s.sectionTitle}>Your Orders ({customerOrders.length})</Text>
+                  <Text style={s.sectionTitle}>Your Orders ({customerOrdersTotal})</Text>
                 </View>
+                {customerOrdersTotal > 0 && (
+                  <Pressable
+                    style={s.manageLink}
+                    onPress={() => router.push('/(app)/orders')}
+                  >
+                    <Text style={s.manageLinkText}>View all</Text>
+                    <Feather name="arrow-right" size={13} color={C.sage} />
+                  </Pressable>
+                )}
               </View>
 
               {customerOrders.length === 0 ? (
@@ -811,6 +1020,21 @@ export default function DashboardScreen() {
         {/* ======================================================== */}
         {activeTab === 'seller' && (
           <View style={{ marginTop: 14 }}>
+            {!sellerProfile ? (
+              <View style={s.becomeSellerCard}>
+                <Feather name="briefcase" size={24} color={C.sage} style={{ marginBottom: 8 }} />
+                <Text style={s.becomeSellerTitle}>Set up your seller store</Text>
+                <Text style={s.becomeSellerSub}>
+                  Choose a store name and contact details to open your apothecary. An
+                  administrator reviews and verifies new stores before products go live.
+                </Text>
+                <Pressable style={s.becomeSellerBtn} onPress={() => setStoreModalOpen(true)}>
+                  <Text style={s.becomeSellerBtnText}>Register Your Store</Text>
+                  <Feather name="arrow-right" size={15} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            ) : (
+              <>
             <View style={s.sellerHeaderCard}>
               <View style={s.sellerTitleRow}>
                 <View style={{ flex: 1 }}>
@@ -843,6 +1067,8 @@ export default function DashboardScreen() {
                       style={s.sellerIconBtn}
                       onPress={() => router.push('/(app)/seller/profile')}
                       hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Store profile settings"
                     >
                       <Feather name="settings" size={15} color={C.sage} />
                     </Pressable>
@@ -1031,7 +1257,7 @@ export default function DashboardScreen() {
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={s.productFilterRow}
                 >
-                  {['ALL', 'ACTIVE', 'DRAFT', 'OUT_OF_STOCK', 'ARCHIVED'].map((st) => {
+                  {['ALL', 'ACTIVE', 'DRAFT', 'OUT_OF_STOCK'].map((st) => {
                     const active = sellerProductStatus === st;
                     return (
                       <Pressable
@@ -1084,6 +1310,8 @@ export default function DashboardScreen() {
                         <Pressable
                           style={s.invActionBtn}
                           onPress={() => router.push(`/(app)/product/${p.slug}` as any)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`View ${p.title}`}
                         >
                           <Feather name="eye" size={15} color={C.ink2} />
                         </Pressable>
@@ -1091,6 +1319,8 @@ export default function DashboardScreen() {
                         <Pressable
                           style={s.invActionBtn}
                           onPress={() => router.push(`/(app)/seller/edit-product?slug=${p.slug}` as any)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Edit ${p.title}`}
                         >
                           <Feather name="edit-2" size={15} color={C.sage} />
                         </Pressable>
@@ -1098,7 +1328,9 @@ export default function DashboardScreen() {
                         {p.status !== 'ARCHIVED' && (
                           <Pressable
                             style={s.invActionBtn}
-                            onPress={() => handleArchiveProduct(p.slug)}
+                            onPress={() => handleArchiveProduct(p.slug, p.id)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Archive ${p.title}`}
                           >
                             <Feather name="archive" size={15} color={C.danger} />
                           </Pressable>
@@ -1108,6 +1340,8 @@ export default function DashboardScreen() {
                   })
                 )}
               </View>
+            )}
+              </>
             )}
           </View>
         )}
@@ -1141,7 +1375,7 @@ export default function DashboardScreen() {
               <View style={[s.kpiGrid, { marginTop: 8 }]}>
                 <View style={s.kpiCard}>
                   <Text style={s.kpiValue}>{adminStats?.orders?.total || 0}</Text>
-                  <Text style={s.kpiLabel}>Orders</Text>
+                  <Text style={s.kpiLabel}>Paid Orders</Text>
                 </View>
                 <View style={s.kpiCard}>
                   <Text style={s.kpiValue}>{adminStats?.users?.unverifiedSellers || 0}</Text>
@@ -1163,6 +1397,8 @@ export default function DashboardScreen() {
                     { key: 'sellers', label: `Sellers (${adminSellers.length})` },
                     { key: 'users', label: `Users (${adminUsers.length})` },
                     { key: 'categories', label: 'Categories' },
+                    { key: 'products', label: `Products (${adminProducts.length})` },
+                    { key: 'reviews', label: `Reviews (${adminReviews.length})` },
                     { key: 'audit', label: 'Audit Log' },
                   ] as const
                 ).map((tab) => (
@@ -1391,17 +1627,75 @@ export default function DashboardScreen() {
                   <View key={cat.id} style={s.categoryManageRow}>
                     <View style={{ flex: 1 }}>
                       <Text style={s.catManageTitle}>
-                        {cat.name} {cat.isDisabled ? '(Disabled)' : ''}
+                        {cat.name} {cat.isActive === false ? '(Disabled)' : ''}
                       </Text>
                       {cat.description ? <Text style={s.catManageDesc}>{cat.description}</Text> : null}
                     </View>
                     <Pressable style={s.roleActionBtn} onPress={() => handleToggleCategory(cat)}>
                       <Text style={s.roleActionBtnText}>
-                        {cat.isDisabled ? 'Enable' : 'Disable'}
+                        {cat.isActive === false ? 'Enable' : 'Disable'}
                       </Text>
                     </Pressable>
                   </View>
                 ))}
+              </View>
+            )}
+
+            {adminSubTab === 'products' && (
+              <View style={s.sectionCard}>
+                <Text style={s.sectionTitle}>Product Moderation</Text>
+                {adminProducts.length === 0 ? (
+                  <View style={s.emptyBox}>
+                    <Text style={s.emptyBoxSub}>No products found.</Text>
+                  </View>
+                ) : (
+                  adminProducts.map((p) => (
+                    <Pressable
+                      key={p.id}
+                      style={s.feedRow}
+                      onPress={() => handleAdminProductAction(p)}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.feedTitle} numberOfLines={1}>{p.title}</Text>
+                        <Text style={s.feedSub}>
+                          {p.seller?.storeName || 'Seller'} · {formatCurrency(p.price)} · {p.stock} in stock
+                        </Text>
+                      </View>
+                      <View style={s.roleBadgeMini}>
+                        <Text style={s.roleBadgeMiniText}>{p.status}</Text>
+                      </View>
+                    </Pressable>
+                  ))
+                )}
+              </View>
+            )}
+
+            {adminSubTab === 'reviews' && (
+              <View style={s.sectionCard}>
+                <Text style={s.sectionTitle}>Review Moderation</Text>
+                {adminReviews.length === 0 ? (
+                  <View style={s.emptyBox}>
+                    <Text style={s.emptyBoxSub}>No reviews found.</Text>
+                  </View>
+                ) : (
+                  adminReviews.map((r) => (
+                    <Pressable
+                      key={r.id}
+                      style={s.feedRow}
+                      onPress={() => handleAdminDeleteReview(r)}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.feedTitle}>
+                          {r.rating}★ · {r.product?.title || 'Product'}
+                        </Text>
+                        <Text style={s.feedSub} numberOfLines={2}>
+                          {r.user?.name || 'Customer'}: {r.comment || 'No comment'}
+                        </Text>
+                      </View>
+                      <Feather name="trash-2" size={15} color={C.danger} />
+                    </Pressable>
+                  ))
+                )}
               </View>
             )}
 
@@ -1574,6 +1868,115 @@ export default function DashboardScreen() {
           </Pressable>
         </KeyboardAwareScrollView>
       </BottomSheetModal>
+
+      {/* Admin Order Editor Modal */}
+      <BottomSheetModal
+        visible={!!adminOrderEdit}
+        onClose={() => setAdminOrderEdit(null)}
+        contentStyle={s.modalCard}
+      >
+        <View style={s.modalHeader}>
+          <Text style={s.modalTitle}>Edit Order</Text>
+          <Pressable onPress={() => setAdminOrderEdit(null)} hitSlop={12}>
+            <Feather name="x" size={20} color={C.ink} />
+          </Pressable>
+        </View>
+        <KeyboardAwareScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false}>
+          <Text style={s.modalSub}>
+            {adminOrderEdit?.orderNumber} · {formatCurrency(adminOrderEdit?.totalAmount || 0)}
+          </Text>
+
+          <Text style={s.inputLabel}>FULFILLMENT STATUS</Text>
+          <View style={s.modalPillWrap}>
+            {['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'RETURN_REQUESTED', 'RETURNED', 'REFUNDED'].map((st) => (
+              <Pressable
+                key={st}
+                style={[s.modalPill, aoStatus === st && s.modalPillActive]}
+                onPress={() => setAoStatus(st)}
+              >
+                <Text style={[s.modalPillText, aoStatus === st && s.modalPillTextActive]}>
+                  {st.replace('_', ' ')}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={s.inputLabel}>PAYMENT STATUS</Text>
+          <View style={s.modalPillWrap}>
+            {['UNPAID', 'PAID', 'FAILED', 'REFUNDED'].map((st) => (
+              <Pressable
+                key={st}
+                style={[s.modalPill, aoPayment === st && s.modalPillActive]}
+                onPress={() => setAoPayment(st)}
+              >
+                <Text style={[s.modalPillText, aoPayment === st && s.modalPillTextActive]}>{st}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={s.inputLabel}>REFUND STATUS</Text>
+          <View style={s.modalPillWrap}>
+            {['NONE', 'REQUESTED', 'APPROVED', 'PROCESSING', 'REFUNDED', 'REJECTED'].map((st) => (
+              <Pressable
+                key={st}
+                style={[s.modalPill, aoRefund === st && s.modalPillActive]}
+                onPress={() => setAoRefund(st)}
+              >
+                <Text style={[s.modalPillText, aoRefund === st && s.modalPillTextActive]}>{st}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <Text style={s.inputLabel}>CARRIER</Text>
+          <TextInput
+            style={s.modalInput}
+            placeholder="e.g. Nepal Post, Pathao, Aramex"
+            placeholderTextColor="#9EA3AF"
+            value={aoCarrier}
+            onChangeText={setAoCarrier}
+          />
+          <Text style={s.inputLabel}>TRACKING NUMBER</Text>
+          <TextInput
+            style={s.modalInput}
+            placeholder="Tracking number"
+            placeholderTextColor="#9EA3AF"
+            value={aoTracking}
+            onChangeText={setAoTracking}
+          />
+          <Text style={s.inputLabel}>ADMIN NOTE (OPTIONAL)</Text>
+          <TextInput
+            style={[s.modalInput, { height: 70, textAlignVertical: 'top', paddingTop: 10 }]}
+            multiline
+            placeholder="Reason / note for the status change..."
+            placeholderTextColor="#9EA3AF"
+            value={aoNote}
+            onChangeText={setAoNote}
+          />
+
+          <Pressable
+            style={[s.confirmStoreBtn, actionLoading && { opacity: 0.7 }]}
+            disabled={actionLoading}
+            onPress={() => void handleSaveAdminOrder()}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={s.confirmStoreBtnText}>Save Order Changes</Text>
+            )}
+          </Pressable>
+          <Pressable
+            style={[s.secondaryActionBtn, { marginTop: 10 }]}
+            onPress={() => {
+              const id = adminOrderEdit?.id;
+              setAdminOrderEdit(null);
+              if (id) router.push(`/(app)/order/${id}` as never);
+            }}
+          >
+            <Feather name="eye" size={14} color={C.ink2} />
+            <Text style={s.secondaryActionText}>View Order Details</Text>
+          </Pressable>
+        </KeyboardAwareScrollView>
+      </BottomSheetModal>
     </KeyboardAvoidingView>
   );
 }
@@ -1620,7 +2023,7 @@ const s = StyleSheet.create({
     width: 36, height: 36, borderRadius: 18, backgroundColor: '#FAF8F5',
     alignItems: 'center', justifyContent: 'center',
   },
-  quickGrid: { flexDirection: 'row', gap: 12, marginBottom: 14 },
+  quickGrid: { flexDirection: 'row', gap: 10, marginBottom: 14 },
   quickCard: {
     flex: 1, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14,
     borderWidth: 1, borderColor: '#ECE5DB',
@@ -1631,6 +2034,36 @@ const s = StyleSheet.create({
   },
   quickTitle: { fontFamily: F.serifBold, fontSize: 17, color: C.ink },
   quickSub: { fontFamily: F.sansRegular, fontSize: 11.5, color: C.ink2, marginTop: 2 },
+  recCard: {
+    width: 138,
+    backgroundColor: '#FAF8F5',
+    borderRadius: 14,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#ECE5DB',
+  },
+  recImage: {
+    width: '100%',
+    height: 92,
+    borderRadius: 10,
+    backgroundColor: '#F3EFEA',
+    marginBottom: 8,
+  },
+  recTitle: {
+    fontFamily: F.sans,
+    fontSize: 11.5,
+    color: C.ink,
+    fontWeight: '600',
+    lineHeight: 15,
+    minHeight: 30,
+  },
+  recPrice: {
+    fontFamily: F.sans,
+    fontSize: 12,
+    color: C.sage,
+    fontWeight: '700',
+    marginTop: 4,
+  },
   roleSwitcherBar: {
     flexDirection: 'row', backgroundColor: '#EBE5DC', borderRadius: 14,
     padding: 4, marginTop: 14, gap: 4,
@@ -1875,4 +2308,29 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', marginTop: 20,
   },
   confirmStoreBtnText: { color: '#FFFFFF', fontFamily: F.sans, fontSize: 14, fontWeight: '600' },
+  modalSub: { fontFamily: F.sansRegular, fontSize: 12, color: C.ink2, marginBottom: 4 },
+  modalPillWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4 },
+  modalPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: R.pill,
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    backgroundColor: '#FAF8F5',
+  },
+  modalPillActive: { backgroundColor: C.sage, borderColor: C.sage },
+  modalPillText: { fontFamily: F.sans, fontSize: 11.5, color: C.ink2, fontWeight: '600' },
+  modalPillTextActive: { color: '#FFFFFF' },
+  secondaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E8E2D8',
+    backgroundColor: '#FAF8F5',
+  },
+  secondaryActionText: { fontFamily: F.sans, fontSize: 13, color: C.ink2, fontWeight: '600' },
 });
