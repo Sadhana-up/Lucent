@@ -87,6 +87,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "productId is required" }, { status: 400 });
     }
 
+    // Removing an item must always work, even if the product later went
+    // out of stock, was archived, or its seller lost verification.
+    const existing = await prisma.wishlist.findUnique({
+      where: { userId_productId: { userId: session.user.id, productId } },
+      select: { id: true },
+    });
+
+    if (existing) {
+      await prisma.wishlist.deleteMany({ where: { id: existing.id } });
+      return NextResponse.json({ wishlisted: false });
+    }
+
     const product = await prisma.product.findUnique({
       where: { id: productId },
       select: {
@@ -98,16 +110,6 @@ export async function POST(request: NextRequest) {
     });
     if (!product || product.status !== "ACTIVE" || product.deletedAt || !product.seller.isVerified) {
       return NextResponse.json({ error: "Product not available" }, { status: 400 });
-    }
-
-    const existing = await prisma.wishlist.findUnique({
-      where: { userId_productId: { userId: session.user.id, productId } },
-      select: { id: true },
-    });
-
-    if (existing) {
-      await prisma.wishlist.deleteMany({ where: { id: existing.id } });
-      return NextResponse.json({ wishlisted: false });
     }
 
     try {

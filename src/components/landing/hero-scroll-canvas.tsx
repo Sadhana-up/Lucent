@@ -5,7 +5,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { Menu, Search, ShoppingBag, User, X } from "lucide-react";
+import { Download, Menu, Search, ShoppingBag, User, X } from "lucide-react";
 import { BlurRevealText } from "./motion-primitives";
 import { useLandingMotion } from "./smooth-scroll-provider";
 import { cn } from "@/lib/utils";
@@ -330,6 +330,16 @@ export function HeroScrollCanvas({ isAuthenticated }: HeroScrollCanvasProps) {
                   </Link>
                 </li>
               ))}
+              <li>
+                <Link
+                  href="/download"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="inline-flex items-center gap-2 rounded-full bg-[#121817] px-4 py-2 text-[11px] font-medium text-white"
+                >
+                  <Download className="size-3.5" aria-hidden="true" />
+                  Get Android App
+                </Link>
+              </li>
             </ul>
           </nav>
         )}
@@ -424,6 +434,13 @@ export function HeroScrollCanvas({ isAuthenticated }: HeroScrollCanvasProps) {
                 className="inline-flex items-center rounded-full border border-[#121817]/35 px-4.5 py-2.5 text-[11px] font-medium text-[#121817] transition-colors hover:bg-[#121817]/8"
               >
                 {isAuthenticated ? "My Dashboard" : "Start AI Consult"}
+              </Link>
+              <Link
+                href="/download"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#121817]/35 bg-[#F0FAFB]/70 px-4.5 py-2.5 text-[11px] font-medium text-[#121817] transition-colors hover:bg-[#F0FAFB]"
+              >
+                <Download className="size-3.5" aria-hidden="true" />
+                Get Android App
               </Link>
             </BlurRevealText>
           </div>

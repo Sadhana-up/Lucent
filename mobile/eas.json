@@ -1,5 +1,5 @@
 {
-  "cli": { "version": ">= 13.0.0" },
+  "cli": { "version": ">= 13.0.0", "appVersionSource": "local" },
   "build": {
     "development": {
       "developmentClient": true,
@@ -8,7 +8,11 @@
     "preview": {
       "distribution": "internal"
     },
-    "production": {}
+    "production": {
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://lucentnepal.com"
+      }
+    }
   },
   "submit": {
     "production": {}

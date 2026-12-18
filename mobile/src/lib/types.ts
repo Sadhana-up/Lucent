@@ -15,7 +15,8 @@ export interface Category {
   slug: string;
   description?: string | null;
   image?: string | null;
-  isDisabled?: boolean;
+  sortOrder?: number;
+  isActive?: boolean;
 }
 
 export interface SellerProfile {
@@ -45,8 +46,74 @@ export interface Review {
   userId: string;
   rating: number;
   comment?: string | null;
+  isVerified?: boolean;
   createdAt: string;
   user?: { id: string; name: string; image?: string | null };
+}
+
+export interface SavedAddress {
+  id: string;
+  label: string;
+  fullName: string;
+  phone: string;
+  address: string;
+  city: string;
+  state?: string | null;
+  postalCode?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  isDefault: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AddressInput {
+  label?: string;
+  fullName: string;
+  phone: string;
+  address: string;
+  city: string;
+  state?: string | null;
+  postalCode?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  isDefault?: boolean;
+}
+
+export interface Recommendation {
+  id: string;
+  title: string;
+  slug: string;
+  price: number;
+  discountPrice: number | null;
+  image: string | null;
+  category: string | null;
+  avgRating: number | null;
+  reviewCount: number;
+  reasons?: string[];
+}
+
+// ─── Reviews ──────────────────────────────────────────────────────────────────
+
+export interface ReviewEligibility {
+  canReview: boolean;
+  hasPurchased: boolean;
+  hasReviewed: boolean;
+  myReview: {
+    id: string;
+    rating: number;
+    comment: string | null;
+    isVerified?: boolean;
+    createdAt: string;
+    user?: { name: string; image?: string | null };
+  } | null;
+}
+
+export interface ProductReviewsResponse {
+  reviews: Review[];
+  avgRating: number | null;
+  reviewCount: number;
+  eligibility: ReviewEligibility;
 }
 
 export interface Product {
@@ -86,9 +153,32 @@ export interface OrderItem {
   productId: string;
   quantity: number;
   price: number;
+  titleSnapshot?: string | null;
+  priceSnapshot?: number | null;
+  imageSnapshot?: string | null;
+  sellerIdSnapshot?: string | null;
   productTitle?: string | null;
   productImage?: string | null;
   product: Product;
+}
+
+export interface OrderFulfillment {
+  id: string;
+  orderId: string;
+  sellerId: string;
+  status: string;
+  trackingNumber?: string | null;
+  carrier?: string | null;
+  shippedAt?: string | null;
+  deliveredAt?: string | null;
+  cancelledAt?: string | null;
+  cashCollectedAt?: string | null;
+  seller?: {
+    id?: string;
+    storeName: string;
+    storeSlug?: string;
+    logo?: string | null;
+  } | null;
 }
 
 export type OrderStatus =
@@ -109,7 +199,9 @@ export interface Order {
   status: OrderStatus;
   totalAmount: number;
   subtotal?: number;
+  shippingFee?: number;
   shippingCost?: number;
+  discount?: number;
   discountAmount?: number;
   currency?: string;
   shippingAddress: string;
@@ -122,10 +214,20 @@ export interface Order {
   paymentRef?: string | null;
   trackingNumber?: string | null;
   trackingCarrier?: string | null;
+  carrier?: string | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   returnReason?: string | null;
+  returnRequestedAt?: string | null;
+  refundStatus?: string;
+  refundReason?: string | null;
+  refundRequestedAt?: string | null;
+  refundedAt?: string | null;
+  refundAmount?: number | null;
   createdAt: string;
   updatedAt?: string;
   items: OrderItem[];
+  fulfillments?: OrderFulfillment[];
   events?: OrderEvent[];
   customer?: { id: string; name: string; email: string; image?: string | null };
 }
@@ -133,10 +235,12 @@ export interface Order {
 export interface OrderEvent {
   id: string;
   orderId: string;
-  status: string;
+  event: string;
+  status?: string;
   note?: string | null;
+  actorRole?: string | null;
   createdAt: string;
-  actor?: { name: string };
+  actor?: { name: string } | null;
 }
 
 // ─── Seller order (GET /api/seller/orders) ───────────────────────────────────
@@ -161,6 +265,10 @@ export interface SellerOrder {
   orderStatus?: OrderStatus;
   paymentStatus: string;
   paymentProvider?: string | null;
+  subtotal?: number;
+  shippingFee?: number;
+  discount?: number;
+  currency?: string;
   totalAmount: number;
   sellerSubtotal: number;
   shippingAddress: string;
@@ -178,6 +286,8 @@ export interface SellerOrder {
   cancelReason?: string | null;
   refundStatus: string;
   refundReason?: string | null;
+  returnReason?: string | null;
+  refundAmount?: number | null;
   refundRequestedAt?: string | null;
   refundedAt?: string | null;
   returnRequestedAt?: string | null;
@@ -251,6 +361,7 @@ export interface UserProfile {
   email: string;
   role: string;
   image?: string | null;
+  phone?: string | null;
   skinType?: string | null;
   skinConcerns?: string | null;
   onboardingCompleted?: boolean;
@@ -263,15 +374,18 @@ export interface UserProfile {
 
 export interface ServerCartItem {
   id: string;
-  cartId: string;
+  cartId?: string;
   productId: string;
   quantity: number;
+  effectivePrice?: number;
+  inStock?: boolean;
+  unavailableReason?: string | null;
   product: Product;
 }
 
 export interface ServerCart {
-  id: string;
-  userId: string;
+  id?: string;
+  userId?: string;
   items: ServerCartItem[];
   total?: number;
   itemCount?: number;
@@ -400,14 +514,36 @@ export interface AppNotification {
   createdAt: string;
 }
 
+export interface AdminReview {
+  id: string;
+  rating: number;
+  comment?: string | null;
+  isVerified?: boolean;
+  createdAt: string;
+  user?: { id?: string; name: string; email: string } | null;
+  product?: {
+    id?: string;
+    title: string;
+    slug?: string;
+    seller?: { storeName: string } | null;
+  } | null;
+}
+
+export interface AdminProduct extends Product {
+  _count?: { reviews: number };
+}
+
 // ─── Audit log ────────────────────────────────────────────────────────────────
 
 export interface AuditEntry {
   id: string;
   action: string;
+  /** Raw target string from the API, e.g. `user:<id>` or `seller:<id>`. */
+  target?: string;
+  metadata?: Record<string, unknown> | null;
+  /** Derived entity kind for display. */
   entity: string;
   entityId: string;
-  details?: any;
   createdAt: string;
-  actor?: { name: string; email: string };
+  actor?: { name?: string; email?: string } | null;
 }

@@ -12,6 +12,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../components/lucent/theme';
+import { RequireAuth } from '../../components/lucent/require-auth';
 import { api } from '../../lib/api';
 import { AppNotification } from '../../lib/types';
 
@@ -19,6 +20,8 @@ function iconFor(type: string): keyof typeof Feather.glyphMap {
   if (type === 'payment') return 'credit-card';
   if (type === 'order_status') return 'truck';
   if (type === 'order_created') return 'package';
+  if (type === 'refund') return 'rotate-ccw';
+  if (type === 'system') return 'bell';
   return 'info';
 }
 
@@ -26,7 +29,15 @@ function isSellerNotification(notification: AppNotification): boolean {
   return Boolean(notification.data && typeof notification.data.sellerId === 'string');
 }
 
-export default function NotificationsScreen() {
+export default function NotificationsRoute() {
+  return (
+    <RequireAuth next="/(app)/notifications">
+      <NotificationsScreen />
+    </RequireAuth>
+  );
+}
+
+function NotificationsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
@@ -113,6 +124,8 @@ export default function NotificationsScreen() {
           style={s.backBtn}
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/dashboard'))}
           hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>

@@ -281,7 +281,7 @@ export default function ShopDetailScreen() {
                 <View style={s.statDivider} />
                 <View style={s.statBox}>
                   <Text style={s.statValue}>
-                    {shop.avgRating ? `${shop.avgRating.toFixed(1)} ★` : 'Pure'}
+                    {shop.avgRating ? `${shop.avgRating.toFixed(1)} ★` : 'New'}
                   </Text>
                   <Text style={s.statLabel}>Rating</Text>
                 </View>

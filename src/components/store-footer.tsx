@@ -124,6 +124,11 @@ export function StoreFooter() {
             </h3>
             <ul className="mt-3.5 space-y-2.5">
               <li>
+                <Link href="/download" className="text-sm font-medium text-footer-foreground transition-colors hover:text-white">
+                  Get Android App (APK)
+                </Link>
+              </li>
+              <li>
                 <Link href="/chat" className="text-sm text-footer-muted transition-colors hover:text-footer-foreground">
                   AI Skincare Consult
                 </Link>

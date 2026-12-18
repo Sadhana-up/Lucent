@@ -58,3 +58,6 @@ next-env.d.ts
 /public/seed/*
 
 /splashscreen_refrence/*
+
+# Local-only Android test APK (the production APK is tracked at public/downloads/lucent-android.apk)
+/public/downloads/lucent-android-local.apk

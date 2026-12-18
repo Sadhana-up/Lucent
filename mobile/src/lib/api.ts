@@ -3,6 +3,9 @@ import * as SecureStore from 'expo-secure-store';
 import { API_URL, authClient } from './auth-client';
 import type { DeliveryLocation, GeocodeResult } from './geo';
 import {
+  AddressInput,
+  AdminProduct,
+  AdminReview,
   AppNotification,
   AuditEntry,
   Category,
@@ -17,12 +20,15 @@ import {
   Product,
   Routine,
   ServerCart,
+  SavedAddress,
+  Recommendation,
   SellerOrder,
   SellerProfile,
   UserProfile,
   UserSummary,
   WishlistItem,
   PaginatedSellerProducts,
+  ProductReviewsResponse,
 } from './types';
 
 // ─── Formatting helpers ───────────────────────────────────────────────────────
@@ -60,9 +66,12 @@ export async function request<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<{ data: T | null; error: string | null; status: number | null }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45_000);
   try {
     const url = endpoint.startsWith('http') ? endpoint : `${API_URL}${endpoint}`;
-    const authHeaders = await getAuthHeaders();
+    const sameOrigin = url.startsWith(`${API_URL}/`) || url === API_URL;
+    const authHeaders = sameOrigin ? await getAuthHeaders() : { Accept: 'application/json' };
     const isFormData = options.body instanceof FormData;
 
     const finalHeaders: Record<string, string> = {
@@ -73,7 +82,11 @@ export async function request<T>(
       finalHeaders['Content-Type'] = 'application/json';
     }
 
-    const res = await fetch(url, { ...options, headers: finalHeaders });
+    const res = await fetch(url, {
+      ...options,
+      headers: finalHeaders,
+      signal: options.signal ?? controller.signal,
+    });
     const json = await res.json().catch(() => null);
 
     if (!res.ok) {
@@ -85,8 +98,17 @@ export async function request<T>(
     }
     return { data: json as T, error: null, status: res.status };
   } catch (err: any) {
-    console.error(`API Error [${endpoint}]:`, err);
-    return { data: null, error: err?.message || 'Network request failed', status: null };
+    const aborted = err?.name === 'AbortError';
+    if (!aborted && __DEV__) {
+      console.error(`API Error [${endpoint.split('?')[0]}]:`, err instanceof Error ? err.name : 'unknown');
+    }
+    return {
+      data: null,
+      error: aborted ? 'The request timed out. Check your connection and try again.' : err?.message || 'Network request failed',
+      status: null,
+    };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -157,6 +179,7 @@ export const api = {
     onboardingSkipped?: boolean;
     name?: string;
     image?: string;
+    phone?: string;
   }) {
     return request<UserProfile>('/api/profile', {
       method: 'PATCH',
@@ -232,8 +255,38 @@ export const api = {
     return { data: extractProducts(res.data), error: res.error };
   },
 
+  /** Paginated catalog query that preserves total/totalPages metadata. */
+  async getProductsPage(params?: {
+    search?: string;
+    category?: string;
+    skinType?: string;
+    concern?: string;
+    minPrice?: number;
+    maxPrice?: number;
+    sort?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const q = new URLSearchParams();
+    if (params?.search) q.append('search', params.search);
+    if (params?.category) q.append('category', params.category);
+    if (params?.skinType) q.append('skinType', params.skinType);
+    if (params?.concern) q.append('concern', params.concern);
+    if (params?.minPrice != null) q.append('minPrice', String(params.minPrice));
+    if (params?.maxPrice != null) q.append('maxPrice', String(params.maxPrice));
+    if (params?.sort) q.append('sort', params.sort);
+    if (params?.page != null) q.append('page', String(params.page));
+    if (params?.limit != null) q.append('limit', String(params.limit));
+    const qs = q.toString();
+    return request<PaginatedProducts>(`/api/products${qs ? `?${qs}` : ''}`);
+  },
+
   async getProduct(slug: string) {
     return request<Product>(`/api/products/${slug}`);
+  },
+
+  async getProductReviews(slug: string) {
+    return request<ProductReviewsResponse>(`/api/products/${slug}/reviews`);
   },
 
   async createProduct(data: {
@@ -271,6 +324,41 @@ export const api = {
     return request<{ url: string }>('/api/upload', { method: 'POST', body: formData });
   },
 
+  // ── Saved Addresses ──────────────────────────────────────────────────────
+
+  async getAddresses() {
+    const res = await request<SavedAddress[]>('/api/addresses');
+    return { data: Array.isArray(res.data) ? res.data : null, error: res.error };
+  },
+
+  async createAddress(data: AddressInput) {
+    return request<SavedAddress>('/api/addresses', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async updateAddress(id: string, data: Partial<AddressInput>) {
+    return request<SavedAddress>(`/api/addresses/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteAddress(id: string) {
+    return request<{ success: boolean }>(`/api/addresses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // ── Recommendations ──────────────────────────────────────────────────────
+
+  async getRecommendations(limit = 8) {
+    return request<{ recommendations: Recommendation[]; personalized: boolean }>(
+      `/api/recommendations?limit=${limit}`
+    );
+  },
+
   // ── Reviews (new gated endpoint) ─────────────────────────────────────────
 
   async submitReview(slug: string, data: { rating: number; comment?: string; orderItemId?: string }) {
@@ -282,8 +370,10 @@ export const api = {
 
   // ── Categories ───────────────────────────────────────────────────────────
 
-  async getCategories() {
-    return request<Category[]>('/api/categories');
+  async getCategories(includeInactive = false) {
+    return request<Category[]>(
+      `/api/categories${includeInactive ? '?includeInactive=true' : ''}`
+    );
   },
 
   async createCategory(data: { name: string; description?: string }) {
@@ -293,7 +383,7 @@ export const api = {
     });
   },
 
-  async updateCategory(id: string, data: { name?: string; description?: string; isDisabled?: boolean }) {
+  async updateCategory(id: string, data: { name?: string; description?: string; isActive?: boolean; sortOrder?: number }) {
     return request<Category>('/api/categories', {
       method: 'PATCH',
       body: JSON.stringify({ id, ...data }),
@@ -364,6 +454,18 @@ export const api = {
     return { data: extractWishlistItems(res.data), error: res.error };
   },
 
+  async getWishlistPage(page = 1, limit = 20) {
+    const res = await request<PaginatedWishlist>(
+      `/api/wishlist?page=${page}&limit=${limit}`
+    );
+    return {
+      data: res.data ? extractWishlistItems(res.data) : [],
+      total: res.data?.total ?? 0,
+      totalPages: res.data ? Math.max(1, Math.ceil(res.data.total / limit)) : 1,
+      error: res.error,
+    };
+  },
+
   async toggleWishlist(productId: string) {
     return request<{ wishlisted: boolean; message: string }>('/api/wishlist', {
       method: 'POST',
@@ -376,6 +478,16 @@ export const api = {
   async getOrders(page = 1, limit = 20) {
     const res = await request<PaginatedOrders | Order[]>(`/api/orders?page=${page}&limit=${limit}`);
     return { data: extractOrders(res.data), error: res.error };
+  },
+
+  async getOrdersPage(page = 1, limit = 20) {
+    const res = await request<PaginatedOrders>(`/api/orders?page=${page}&limit=${limit}`);
+    return {
+      data: res.data ? extractOrders(res.data) : [],
+      total: res.data?.total ?? 0,
+      totalPages: res.data ? Math.max(1, Math.ceil(res.data.total / limit)) : 1,
+      error: res.error,
+    };
   },
 
   async getOrder(id: string) {
@@ -444,7 +556,15 @@ export const api = {
   async requestReturn(id: string, reason: string) {
     return request<Order>(`/api/orders/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ action: 'return', reason }),
+      body: JSON.stringify({ action: 'request_return', reason }),
+    });
+  },
+
+  /** Request a refund for a PAID order that has not been refunded yet */
+  async requestRefund(id: string, reason: string) {
+    return request<Order>(`/api/orders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ action: 'request_refund', reason }),
     });
   },
 
@@ -455,7 +575,7 @@ export const api = {
     return { data: extractRoutines(res.data), error: res.error };
   },
 
-  async createRoutine(data: { name: string; template?: boolean }) {
+  async createRoutine(data: { name: string; description?: string; template?: boolean }) {
     return request<Routine>('/api/routines', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -466,7 +586,7 @@ export const api = {
     return request<Routine>(`/api/routines/${id}`);
   },
 
-  async updateRoutine(id: string, data: { name?: string; isArchived?: boolean }) {
+  async updateRoutine(id: string, data: { name?: string; description?: string; isArchived?: boolean }) {
     return request<Routine>(`/api/routines/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -611,6 +731,43 @@ export const api = {
     });
   },
 
+  async getAdminProducts(params?: { search?: string; status?: string; page?: number }) {
+    const q = new URLSearchParams();
+    if (params?.search) q.append('search', params.search);
+    if (params?.status) q.append('status', params.status);
+    if (params?.page != null) q.append('page', String(params.page));
+    const qs = q.toString();
+    const res = await request<{ products: AdminProduct[]; total: number }>(
+      `/api/admin/products${qs ? `?${qs}` : ''}`
+    );
+    return { data: res.data?.products ?? [], total: res.data?.total ?? 0, error: res.error };
+  },
+
+  async updateAdminProduct(data: { productId: string; status?: string; archive?: boolean }) {
+    return request<AdminProduct>('/api/admin/products', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getAdminReviews(params?: { search?: string; page?: number }) {
+    const q = new URLSearchParams();
+    if (params?.search) q.append('search', params.search);
+    if (params?.page != null) q.append('page', String(params.page));
+    const qs = q.toString();
+    const res = await request<{ reviews: AdminReview[]; total: number }>(
+      `/api/admin/reviews${qs ? `?${qs}` : ''}`
+    );
+    return { data: res.data?.reviews ?? [], total: res.data?.total ?? 0, error: res.error };
+  },
+
+  async deleteAdminReview(id: string) {
+    return request<{ success: boolean }>(
+      `/api/admin/reviews?id=${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+  },
+
   async getAdminOrders(params?: { status?: string; page?: number }) {
     const q = new URLSearchParams();
     if (params?.status) q.append('status', params.status);
@@ -623,8 +780,9 @@ export const api = {
   async updateAdminOrder(orderId: string, data: {
     status?: string;
     paymentStatus?: string;
+    refundStatus?: string;
     trackingNumber?: string;
-    trackingCarrier?: string;
+    carrier?: string;
     refundAmount?: number;
     note?: string;
   }) {
@@ -637,9 +795,41 @@ export const api = {
   async getAuditLog(params?: { page?: number; entity?: string }) {
     const q = new URLSearchParams();
     if (params?.page != null) q.append('page', String(params.page));
-    if (params?.entity) q.append('entity', params.entity);
     const qs = q.toString();
-    return request<{ entries: AuditEntry[]; total: number }>(`/api/admin/audit${qs ? `?${qs}` : ''}`);
+    const res = await request<{ logs: AuditEntry[]; total: number }>(
+      `/api/admin/audit${qs ? `?${qs}` : ''}`
+    );
+    if (res.data) {
+      return {
+        data: {
+          total: res.data.total,
+          entries: (res.data.logs ?? []).map((entry) => {
+            const [kind, ...rest] = String(entry.target ?? '').split(':');
+            const id = rest.join(':');
+            return { ...entry, entity: kind || 'system', entityId: id };
+          }),
+        },
+        error: res.error,
+        status: res.status,
+      };
+    }
+    return { data: null, error: res.error, status: res.status };
+  },
+
+  // ── Push notification device tokens ──────────────────────────────────────
+
+  async registerPushToken(token: string, platform: string) {
+    return request<{ ok: boolean }>('/api/push-tokens', {
+      method: 'POST',
+      body: JSON.stringify({ token, platform }),
+    });
+  },
+
+  async unregisterPushToken(token?: string) {
+    return request<{ ok: boolean; removed?: number }>('/api/push-tokens', {
+      method: 'DELETE',
+      body: JSON.stringify(token ? { token } : {}),
+    });
   },
 
   // ── AI Chat history ───────────────────────────────────────────────────────
@@ -668,7 +858,8 @@ export const api = {
       onReasoning?: (text: string) => void;
       onAnswer?: (text: string) => void;
     },
-    images?: { mime_type: string; data: string }[]
+    images?: { mime_type: string; data: string }[],
+    signal?: AbortSignal
   ): Promise<{ error: string | null }> {
     try {
       const res = await expoFetch(`${API_URL}/api/chat`, {
@@ -682,6 +873,7 @@ export const api = {
           session_id: sessionId,
           images: images?.length ? images : null,
         }),
+        signal,
       });
 
       if (!res.ok) {
@@ -723,8 +915,9 @@ export const api = {
 
       return { error: streamError };
     } catch (err) {
-      console.error('API Error [/api/chat]:', err instanceof Error ? err.name : 'unknown');
-      return { error: 'The connection was interrupted. Please try again.' };
+      const aborted = err instanceof Error && err.name === 'AbortError';
+      if (!aborted) console.error('API Error [/api/chat]:', err instanceof Error ? err.name : 'unknown');
+      return { error: aborted ? null : 'The connection was interrupted. Please try again.' };
     }
   },
 };

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
@@ -12,11 +13,21 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { authClient } from '../../lib/auth-client';
+import { unregisterPushTokenAsync } from '../../lib/push';
 import { api } from '../../lib/api';
 import { C, F, R } from '../../components/lucent/theme';
+import { RequireAuth } from '../../components/lucent/require-auth';
 import { KeyboardAwareScrollView } from '../../components/lucent/keyboard';
 
-export default function DeleteAccountScreen() {
+export default function DeleteAccountRoute() {
+  return (
+    <RequireAuth next="/(app)/delete-account">
+      <DeleteAccountScreen />
+    </RequireAuth>
+  );
+}
+
+function DeleteAccountScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
@@ -61,7 +72,15 @@ export default function DeleteAccountScreen() {
 
       // The server has already revoked the session; this clears local storage
       // where the client supports it.
+      await unregisterPushTokenAsync().catch(() => undefined);
       await authClient.signOut().catch(() => undefined);
+      const pendingCleanup = Boolean((res.data as { aiCleanupPending?: boolean } | null)?.aiCleanupPending);
+      if (pendingCleanup) {
+        Alert.alert(
+          'Account deleted',
+          'Your account has been deleted. AI consultation cleanup is still pending and will finish automatically.'
+        );
+      }
       router.replace('/(auth)/sign-in');
     } catch (e: any) {
       setError(e?.message || 'Failed to delete account.');

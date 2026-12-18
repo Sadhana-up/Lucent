@@ -324,7 +324,7 @@ export default function Welcome() {
           />
           <View style={s.hint}>
             <Icon name="chevron-left" size={13} color={C.muted} />
-            <Text style={s.hintText}>SLIDE TO MEASURE</Text>
+            <Text style={s.hintText}>SLIDE TO EXPLORE</Text>
             <Icon name="chevron-right" size={13} color={C.muted} />
           </View>
         </Animated.View>
@@ -334,17 +334,43 @@ export default function Welcome() {
           style={{ paddingHorizontal: 24, paddingTop: 14, gap: 4 }}
         >
           <Button
-            label="Get started" arrow
-            onPress={(e) => nav.push('/(auth)/sign-up', { dir: 1, y: e.nativeEvent.pageY })}
+            label="Explore the shop"
+            arrow
+            onPress={(e) => nav.replace('/(app)/(tabs)', { dir: 1, y: e.nativeEvent.pageY })}
           />
-          <Pressable
-            onPress={(e) => nav.push('/(auth)/sign-in', { dir: 1, y: e.nativeEvent.pageY })}
-            hitSlop={8} style={s.signin} accessibilityRole="button"
-          >
-            <Text style={s.signinText}>
-              Already a member?{'  '}<Text style={s.signinLink}>Sign in</Text>
-            </Text>
-          </Pressable>
+          <View style={s.authRow}>
+            <Pressable
+              onPress={(e) =>
+                nav.push(
+                  { pathname: '/(auth)/sign-up', params: { next: '/(app)/(tabs)' } } as never,
+                  { dir: 1, y: e.nativeEvent.pageY }
+                )
+              }
+              hitSlop={8}
+              style={s.authLinkBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Create an account"
+            >
+              <Text style={s.signinLink}>Create account</Text>
+            </Pressable>
+            <Text style={s.authDot}>·</Text>
+            <Pressable
+              onPress={(e) =>
+                nav.push(
+                  { pathname: '/(auth)/sign-in', params: { next: '/(app)/(tabs)' } } as never,
+                  { dir: 1, y: e.nativeEvent.pageY }
+                )
+              }
+              hitSlop={8}
+              style={s.authLinkBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Sign in to your account"
+            >
+              <Text style={s.signinText}>
+                Already a member? <Text style={s.signinLink}>Sign in</Text>
+              </Text>
+            </Pressable>
+          </View>
         </Animated.View>
       </Animated.ScrollView>
     </Animated.View>
@@ -412,7 +438,17 @@ const s = StyleSheet.create({
   hint: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingBottom: 12 },
   hintText: { fontFamily: F.mono, fontSize: 10, letterSpacing: 2, color: C.muted },
 
+  authRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 8,
+    paddingBottom: 4,
+  },
+  authLinkBtn: { minHeight: 38, justifyContent: 'center' },
+  authDot: { fontFamily: F.sansRegular, fontSize: 14, color: C.muted },
   signin: { height: 46, alignItems: 'center', justifyContent: 'center' },
   signinText: { fontFamily: F.sansRegular, fontSize: 14, color: C.ink2 },
-  signinLink: { fontFamily: F.sans, color: C.sage },
+  signinLink: { fontFamily: F.sans, color: C.sage, fontWeight: '600' },
 });

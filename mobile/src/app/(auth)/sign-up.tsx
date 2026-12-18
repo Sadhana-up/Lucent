@@ -6,8 +6,11 @@ import {
 } from '../../components/lucent/ui';
 import { useBallNav } from '../../components/lucent/transition';
 import { C, F } from '../../components/lucent/theme';
+import { useLocalSearchParams } from 'expo-router';
 import { authClient } from '../../lib/auth-client';
 import { isAppleSignInAvailable, signInWithApple } from '../../lib/apple-auth';
+import { safeNext } from '../../components/lucent/require-auth';
+import { openLegal } from '../../lib/legal';
 
 const STRENGTH = ['', 'WEAK', 'FAIR', 'GOOD', 'STRONG'];
 const STRENGTH_COLOR = ['', C.danger, '#D9A441', C.sageLt, C.sage];
@@ -30,6 +33,8 @@ function StrengthMeter({ score }: { score: number }) {
 
 export default function SignUp() {
   const nav = useBallNav();
+  const params = useLocalSearchParams<{ next?: string }>();
+  const next = safeNext(params.next);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -55,49 +60,65 @@ export default function SignUp() {
     }
 
     setLoading(true);
-    const { error } = await authClient.signUp.email({
-      name: name.trim(),
-      email: email.trim(),
-      password,
-    });
-    setLoading(false);
-
-    if (error) {
-      setError(error.message ?? 'Something went wrong. Please try again.');
-      return;
+    try {
+      const { error } = await authClient.signUp.email({
+        name: name.trim(),
+        email: email.trim(),
+        password,
+      });
+      if (error) {
+        setError(error.message ?? 'Something went wrong. Please try again.');
+        return;
+      }
+      nav.replace(
+        { pathname: '/(app)/onboarding', params: next ? { next } : {} } as never,
+        { dir: 1 }
+      );
+    } catch {
+      setError('Could not create your account. Check your connection and try again.');
+    } finally {
+      setLoading(false);
     }
-    nav.replace('/(app)/onboarding', { dir: 1 });
   };
 
   const google = async () => {
     if (loading) return;
     setError('');
     setLoading(true);
-    const { error } = await authClient.signIn.social({
-      provider: 'google',
-      callbackURL: 'lucent://',
-    });
-    setLoading(false);
-
-    if (error) {
-      setError(error.message ?? 'Google sign-up failed. Please try again.');
-      return;
+    try {
+      const { error } = await authClient.signIn.social({
+        provider: 'google',
+        callbackURL: 'lucent://',
+      });
+      if (error) {
+        setError(error.message ?? 'Google sign-up failed. Please try again.');
+        return;
+      }
+      nav.replace(next ? (next as never) : '/(app)/home', { dir: 1 });
+    } catch {
+      setError('Google sign-up failed. Please try again.');
+    } finally {
+      setLoading(false);
     }
-    nav.replace('/(app)/home', { dir: 1 });
   };
 
   const apple = async () => {
     if (loading) return;
     setError('');
     setLoading(true);
-    const result = await signInWithApple();
-    setLoading(false);
-    if (result.error) {
-      setError(result.error);
-      return;
+    try {
+      const result = await signInWithApple();
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      if (result.cancelled) return;
+      nav.replace(next ? (next as never) : '/(app)/home', { dir: 1 });
+    } catch {
+      setError('Apple sign-up failed. Please try again.');
+    } finally {
+      setLoading(false);
     }
-    if (result.cancelled) return;
-    nav.replace('/(app)/home', { dir: 1 });
   };
 
   return (
@@ -108,7 +129,12 @@ export default function SignUp() {
       footer={
         <AuthFooter
           lead="Already a member?" action="Sign in"
-          onPress={(e) => nav.replace('/(auth)/sign-in', { dir: -1, y: e.nativeEvent.pageY })}
+          onPress={(e) =>
+            nav.replace(
+              { pathname: '/(auth)/sign-in', params: next ? { next } : {} } as never,
+              { dir: -1, y: e.nativeEvent.pageY }
+            )
+          }
         />
       }
     >
@@ -147,7 +173,27 @@ export default function SignUp() {
             onPress={() => void apple()}
           />
         )}
-        <Text style={s.terms}>By continuing you agree to Lucent’s Terms and Privacy Policy.</Text>
+        <Text style={s.terms}>
+          By continuing you agree to Lucent’s{' '}
+          <Text
+            style={s.termsLink}
+            onPress={() => openLegal('terms')}
+            accessibilityRole="link"
+            accessibilityLabel="Terms of Service"
+          >
+            Terms of Service
+          </Text>{' '}
+          and{' '}
+          <Text
+            style={s.termsLink}
+            onPress={() => openLegal('privacy')}
+            accessibilityRole="link"
+            accessibilityLabel="Privacy Policy"
+          >
+            Privacy Policy
+          </Text>
+          .
+        </Text>
       </View>
     </AuthShell>
   );
@@ -155,4 +201,5 @@ export default function SignUp() {
 
 const s = StyleSheet.create({
   terms: { fontFamily: F.sansRegular, fontSize: 12, lineHeight: 18, color: C.muted, textAlign: 'center', paddingHorizontal: 8 },
+  termsLink: { color: C.sage, textDecorationLine: 'underline' },
 });

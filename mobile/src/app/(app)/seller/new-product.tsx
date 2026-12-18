@@ -17,75 +17,106 @@ import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { RequireAuth } from '../../../components/lucent/require-auth';
 import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, resolveImageUrl } from '../../../lib/api';
 import { Category } from '../../../lib/types';
 
-const SKIN_OPTIONS = ['All Skin Types', 'Oily', 'Dry', 'Combination', 'Sensitive', 'Normal'];
+const SKIN_OPTIONS = [
+  { id: 'all', label: 'All Skin Types' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'dry', label: 'Dry' },
+  { id: 'oily', label: 'Oily' },
+  { id: 'combination', label: 'Combination' },
+  { id: 'sensitive', label: 'Sensitive' },
+];
 
-export default function NewProductScreen() {
+export default function NewProductRoute() {
+  return (
+    <RequireAuth next="/(app)/seller/new-product">
+      <NewProductScreen />
+    </RequireAuth>
+  );
+}
+
+function NewProductScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [sellerVerified, setSellerVerified] = useState(false);
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState('');
   const [discountPrice, setDiscountPrice] = useState('');
   const [stock, setStock] = useState('20');
   const [categoryId, setCategoryId] = useState('');
-  const [skinType, setSkinType] = useState('All Skin Types');
+  const [skinTypes, setSkinTypes] = useState<string[]>(['all']);
   const [skinConcerns, setSkinConcerns] = useState('');
   const [ingredients, setIngredients] = useState('');
   const [usageInstructions, setUsageInstructions] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([api.getCategories(), api.getSellerProfile()]).then(([catRes, profRes]) => {
-      if (catRes.data) setCategories(catRes.data);
-      if (profRes.data) setSellerVerified(Boolean(profRes.data.isVerified));
-    });
+    let alive = true;
+    Promise.all([api.getCategories(), api.getSellerProfile()])
+      .then(([catRes, profRes]) => {
+        if (!alive) return;
+        if (catRes.data) setCategories(catRes.data);
+        setSellerVerified(Boolean(profRes.data?.isVerified));
+      })
+      .finally(() => {
+        if (alive) setProfileLoaded(true);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const handlePickImage = async () => {
+    const remaining = 5 - imageUrls.length;
+    if (remaining <= 0) return;
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Permission Needed', 'Please allow photo library access to upload a product image.');
+      Alert.alert('Permission Needed', 'Please allow photo library access to upload product images.');
       return;
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      allowsEditing: true,
-      aspect: [1, 1],
+      allowsMultipleSelection: true,
+      selectionLimit: remaining,
       quality: 0.85,
     });
 
-    if (result.canceled || !result.assets?.[0]) return;
-    const asset = result.assets[0];
+    if (result.canceled || !result.assets?.length) return;
     setUploading(true);
     setError('');
 
     try {
-      const formData = new FormData();
-      const filename = asset.fileName || `product-${Date.now()}.jpg`;
-      const mimeType = asset.mimeType || 'image/jpeg';
-      formData.append('file', {
-        uri: asset.uri,
-        name: filename,
-        type: mimeType,
-      } as any);
-
-      const res = await api.uploadImage(formData);
-      if (res.error) {
-        setError(res.error);
-      } else if (res.data?.url) {
-        setImageUrl(res.data.url);
+      const uploaded = [...imageUrls];
+      for (const asset of result.assets.slice(0, remaining)) {
+        if (uploaded.length >= 5) break;
+        const formData = new FormData();
+        const filename = asset.fileName || `product-${Date.now()}.jpg`;
+        const mimeType = asset.mimeType || 'image/jpeg';
+        formData.append('file', {
+          uri: asset.uri,
+          name: filename,
+          type: mimeType,
+        } as any);
+        const res = await api.uploadImage(formData);
+        if (res.error) {
+          setError(res.error);
+          break;
+        }
+        if (res.data?.url) uploaded.push(res.data.url);
       }
+      setImageUrls(uploaded.slice(0, 5));
     } catch (e: any) {
       setError(e?.message || 'Failed to upload image.');
     } finally {
@@ -106,6 +137,23 @@ export default function NewProductScreen() {
       setError('Please enter a valid price in NPR.');
       return;
     }
+    let numDiscount: number | undefined;
+    if (discountPrice.trim()) {
+      numDiscount = parseFloat(discountPrice);
+      if (isNaN(numDiscount) || numDiscount <= 0) {
+        setError('Discount price must be a positive number.');
+        return;
+      }
+      if (numDiscount >= numPrice) {
+        setError('Discount price must be less than the regular price.');
+        return;
+      }
+    }
+    const numStock = stock.trim() === '' ? 0 : Number(stock);
+    if (!Number.isInteger(numStock) || numStock < 0) {
+      setError('Stock must be a whole number of 0 or more.');
+      return;
+    }
 
     setSaving(true);
     try {
@@ -113,18 +161,18 @@ export default function NewProductScreen() {
         title: title.trim(),
         description: description.trim(),
         price: numPrice,
-        discountPrice: discountPrice.trim() ? parseFloat(discountPrice) : undefined,
-        stock: parseInt(stock, 10) || 0,
+        discountPrice: numDiscount,
+        stock: numStock,
         categoryId: categoryId || undefined,
-        skinType: skinType || undefined,
+        skinType: skinTypes.length ? skinTypes.join(', ') : undefined,
         skinConcerns: skinConcerns.trim() || undefined,
         ingredients: ingredients.trim() || undefined,
         usageInstructions: usageInstructions.trim() || undefined,
-        status: sellerVerified ? 'ACTIVE' : 'DRAFT',
+        status: 'ACTIVE',
       };
 
-      if (imageUrl.trim()) {
-        payload.images = [imageUrl.trim()];
+      if (imageUrls.length > 0) {
+        payload.images = imageUrls;
       }
 
       const res = await api.createProduct(payload);
@@ -143,6 +191,65 @@ export default function NewProductScreen() {
       setSaving(false);
     }
   };
+
+  if (profileLoaded && !sellerVerified) {
+    return (
+      <View style={[s.root, { paddingTop: insets.top }]}>
+        <View style={s.header}>
+          <Pressable
+            style={s.backBtn}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/dashboard'))}
+            hitSlop={10}
+          >
+            <Feather name="arrow-left" size={20} color={C.ink} />
+          </Pressable>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={s.eyebrow}>APOTHECARY INVENTORY</Text>
+            <Text style={s.title}>Add New Formulation</Text>
+          </View>
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 }}>
+          <View style={s.pendingIcon}>
+            <Feather name="shield" size={30} color={C.sage} />
+          </View>
+          <Text style={s.pendingTitle}>Store verification pending</Text>
+          <Text style={s.pendingText}>
+            New products can be listed once an administrator verifies your apothecary.
+            You will be notified here as soon as your store is approved.
+          </Text>
+          <Pressable
+            style={s.pendingBtn}
+            onPress={() => router.replace('/(app)/(tabs)/dashboard')}
+          >
+            <Text style={s.pendingBtnText}>Back to Seller Hub</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
+  if (!profileLoaded) {
+    return (
+      <View style={[s.root, { paddingTop: insets.top }]}>
+        <View style={s.header}>
+          <Pressable
+            style={s.backBtn}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(app)/(tabs)/dashboard'))}
+            hitSlop={10}
+          >
+            <Feather name="arrow-left" size={20} color={C.ink} />
+          </Pressable>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={s.eyebrow}>APOTHECARY INVENTORY</Text>
+            <Text style={s.title}>Add New Formulation</Text>
+          </View>
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator size="large" color={C.sage} />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView style={[s.root, { paddingTop: insets.top }]} behavior="padding">
@@ -168,7 +275,8 @@ export default function NewProductScreen() {
           <View style={s.verifyBanner}>
             <Feather name="info" size={16} color="#92400E" />
             <Text style={s.verifyBannerText}>
-              Your store is pending verification. New formulations will be saved as Draft until verified.
+              Your store is pending verification. New formulations cannot be published until an
+              administrator approves your store.
             </Text>
           </View>
         )}
@@ -233,28 +341,44 @@ export default function NewProductScreen() {
           </View>
 
           <View style={{ flex: 1 }}>
-            <Text style={s.label}>PRODUCT IMAGE</Text>
-            <Pressable style={s.uploadBtn} onPress={handlePickImage} disabled={uploading}>
+            <Text style={s.label}>PRODUCT IMAGES ({imageUrls.length}/5)</Text>
+            <Pressable
+              style={s.uploadBtn}
+              onPress={handlePickImage}
+              disabled={uploading || imageUrls.length >= 5}
+            >
               {uploading ? (
                 <ActivityIndicator size="small" color={C.sage} />
               ) : (
                 <>
                   <Feather name="upload" size={15} color={C.sage} />
-                  <Text style={s.uploadBtnText}>{imageUrl ? 'Replace Photo' : 'Upload Photo'}</Text>
+                  <Text style={s.uploadBtnText}>
+                    {imageUrls.length >= 5 ? 'Limit reached' : imageUrls.length ? 'Add Photos' : 'Upload Photos'}
+                  </Text>
                 </>
               )}
             </Pressable>
           </View>
         </View>
 
-        {!!imageUrl && (
-          <View style={s.previewBox}>
-            <Image source={{ uri: resolveImageUrl(imageUrl) }} style={s.previewImg} resizeMode="cover" />
-            <Text style={s.previewUrl} numberOfLines={1}>{imageUrl}</Text>
-            <Pressable onPress={() => setImageUrl('')} hitSlop={8}>
-              <Feather name="x" size={16} color={C.danger} />
-            </Pressable>
-          </View>
+        {imageUrls.length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
+            <View style={s.imageRow}>
+              {imageUrls.map((url, idx) => (
+                <View key={url} style={s.thumbBox}>
+                  <Image source={{ uri: resolveImageUrl(url) }} style={s.previewImg} resizeMode="cover" />
+                  <Pressable
+                    style={s.thumbRemove}
+                    onPress={() => setImageUrls((prev) => prev.filter((_, i) => i !== idx))}
+                    hitSlop={6}
+                    accessibilityLabel="Remove image"
+                  >
+                    <Feather name="x" size={11} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
         )}
 
         <Text style={s.label}>CATEGORY</Text>
@@ -276,22 +400,28 @@ export default function NewProductScreen() {
         </ScrollView>
 
         <Text style={s.label}>SKIN TYPE COMPATIBILITY</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-          <View style={s.pillRow}>
-            {SKIN_OPTIONS.map((st) => {
-              const sel = skinType === st;
-              return (
-                <Pressable
-                  key={st}
-                  style={[s.pill, sel && s.pillActive]}
-                  onPress={() => setSkinType(st)}
-                >
-                  <Text style={[s.pillText, sel && s.pillTextActive]}>{st}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </ScrollView>
+        <View style={[s.pillRow, { flexWrap: 'wrap', marginBottom: 12 }]}>
+          {SKIN_OPTIONS.map((opt) => {
+            const sel = skinTypes.includes(opt.id);
+            return (
+              <Pressable
+                key={opt.id}
+                style={[s.pill, sel && s.pillActive]}
+                onPress={() =>
+                  setSkinTypes((prev) => {
+                    if (opt.id === 'all') return prev.includes('all') ? [] : ['all'];
+                    const withoutAll = prev.filter((t) => t !== 'all');
+                    return withoutAll.includes(opt.id)
+                      ? withoutAll.filter((t) => t !== opt.id)
+                      : [...withoutAll, opt.id];
+                  })
+                }
+              >
+                <Text style={[s.pillText, sel && s.pillTextActive]}>{opt.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
         <Text style={s.label}>TARGETED SKIN CONCERNS</Text>
         <TextInput
@@ -339,9 +469,7 @@ export default function NewProductScreen() {
           {saving ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={s.saveBtnText}>
-              {sellerVerified ? 'Publish Formulation to Store' : 'Save as Draft'}
-            </Text>
+            <Text style={s.saveBtnText}>Publish Formulation to Store</Text>
           )}
         </Pressable>
       </KeyboardAwareScrollView>
@@ -384,6 +512,19 @@ const s = StyleSheet.create({
   },
   previewImg: { width: 44, height: 44, borderRadius: 8, backgroundColor: '#F3EFEA' },
   previewUrl: { flex: 1, fontFamily: F.sansRegular, fontSize: 12, color: C.ink2 },
+  imageRow: { flexDirection: 'row', gap: 10, paddingVertical: 2 },
+  thumbBox: { position: 'relative' },
+  thumbRemove: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: C.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   pillRow: { flexDirection: 'row', gap: 8 },
   pill: {
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: R.pill,
@@ -402,4 +543,30 @@ const s = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center', marginTop: 22,
   },
   saveBtnText: { color: '#FFFFFF', fontFamily: F.sans, fontSize: 14, fontWeight: '600' },
+  pendingIcon: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#EDF5EF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  pendingTitle: { fontFamily: F.serifBold, fontSize: 22, color: C.ink, textAlign: 'center' },
+  pendingText: {
+    fontFamily: F.sansRegular,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: C.ink2,
+    textAlign: 'center',
+    marginTop: 8,
+    marginBottom: 22,
+  },
+  pendingBtn: {
+    backgroundColor: C.sage,
+    paddingHorizontal: 22,
+    paddingVertical: 13,
+    borderRadius: R.pill,
+  },
+  pendingBtnText: { fontFamily: F.sans, fontSize: 13.5, color: '#FFFFFF', fontWeight: '600' },
 });

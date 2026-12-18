@@ -53,6 +53,7 @@ model User {
   routineCompletions RoutineCompletion[]
   activityEvents     ActivityEvent[]
   notifications      Notification[]
+  pushTokens         PushToken[]
 
   @@index([email])
   @@index([role])
@@ -598,6 +599,21 @@ model RoutineCompletion {
 
   @@unique([stepId, day])
   @@index([userId, day])
+}
+
+// ── Push notification device tokens (Expo push service) ─────────────────────
+
+model PushToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  platform  String   @default("unknown")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 // ── Activity tracking (recommendation system) ───────────────────────────────

@@ -17,6 +17,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../../components/lucent/theme';
+import { RequireAuth } from '../../../components/lucent/require-auth';
 import { KeyboardAwareScrollView } from '../../../components/lucent/keyboard';
 import { api, formatCurrency, resolveImageUrl } from '../../../lib/api';
 import { mapLink } from '../../../lib/geo';
@@ -75,7 +76,15 @@ function canMarkRefunded(status: string) {
   return status === 'APPROVED' || status === 'PROCESSING';
 }
 
-export default function SellerOrdersScreen() {
+export default function SellerOrdersRoute() {
+  return (
+    <RequireAuth next="/(app)/seller/orders">
+      <SellerOrdersScreen />
+    </RequireAuth>
+  );
+}
+
+function SellerOrdersScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ orderId?: string }>();
@@ -144,7 +153,10 @@ export default function SellerOrdersScreen() {
                   paymentStatus: res.data?.paymentStatus ?? item.paymentStatus,
                   refundStatus: res.data?.refundStatus ?? item.refundStatus,
                   refundReason: res.data?.refundReason ?? item.refundReason,
+                  returnReason: res.data?.returnReason ?? item.returnReason,
+                  refundAmount: res.data?.refundAmount ?? item.refundAmount,
                   refundedAt: res.data?.refundedAt ?? item.refundedAt,
+                  returnRequestedAt: res.data?.returnRequestedAt ?? item.returnRequestedAt,
                   trackingNumber: res.data?.trackingNumber ?? item.trackingNumber,
                   carrier: res.data?.carrier ?? item.carrier,
                   cashCollectedAt: res.data?.cashCollectedAt ?? item.cashCollectedAt,
@@ -350,7 +362,9 @@ export default function SellerOrdersScreen() {
                         <Text style={s.notesText}><Text style={{ fontWeight: '700' }}>Buyer notes: </Text>{order.notes}</Text>
                       ) : null}
 
-                      {order.refundStatus !== 'NONE' || order.status === 'RETURN_REQUESTED' ? (
+                      {(order.refundStatus && order.refundStatus !== 'NONE') ||
+                      order.orderStatus === 'RETURN_REQUESTED' ||
+                      !!order.returnReason ? (
                         <View style={s.section}>
                           <View style={s.sectionTitleRow}>
                             <Feather name="rotate-ccw" size={14} color={C.violet} />
@@ -361,9 +375,12 @@ export default function SellerOrdersScreen() {
                               </Text>
                             </View>
                           </View>
-                          {order.refundReason ? (
-                            <Text style={s.refundReason}>Reason: {order.refundReason}</Text>
-                          ) : null}
+                          {!!order.returnReason && (
+                            <Text style={s.refundReason}>Return reason: {order.returnReason}</Text>
+                          )}
+                          {!!order.refundReason && (
+                            <Text style={s.refundReason}>Refund reason: {order.refundReason}</Text>
+                          )}
                           {order.isMultiSeller ? (
                             <Text style={s.infoSub}>
                               This order contains items from more than one seller. Returns and
@@ -371,7 +388,7 @@ export default function SellerOrdersScreen() {
                             </Text>
                           ) : (
                           <View style={s.actionRow}>
-                            {order.status === 'RETURN_REQUESTED' ? (
+                            {order.orderStatus === 'RETURN_REQUESTED' ? (
                               <>
                                 <ActionBtn label="Approve return" disabled={isBusy} onPress={() => void runAction(order, 'approve_return')} />
                                 <ActionBtn label="Reject return" tone="danger" disabled={isBusy} onPress={() => void runAction(order, 'reject_return')} />

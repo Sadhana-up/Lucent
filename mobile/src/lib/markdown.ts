@@ -35,5 +35,10 @@ export function parseMessageMarkdown(source: string): InlineToken[] {
  */
 export function productSlugFromHref(href: string): string | null {
   const match = /^(?:https?:\/\/[^/]+)?\/(?:shop|product)\/([^/?#]+)/.exec(href);
-  return match ? decodeURIComponent(match[1]) : null;
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
 }

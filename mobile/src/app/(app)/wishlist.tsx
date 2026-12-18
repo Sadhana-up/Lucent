@@ -16,30 +16,63 @@ import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../components/lucent/theme';
 import { ErrorState } from '../../components/lucent/ui';
+import { RequireAuth } from '../../components/lucent/require-auth';
 import { api, formatCurrency, resolveImageUrl } from '../../lib/api';
+import { useCart } from '../../lib/cart-context';
 import { WishlistItem } from '../../lib/types';
 
-export default function WishlistScreen() {
+export default function WishlistRoute() {
+  return (
+    <RequireAuth next="/(app)/wishlist">
+      <WishlistScreen />
+    </RequireAuth>
+  );
+}
+
+function WishlistScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { addToCart } = useCart();
 
   const [items, setItems] = useState<WishlistItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (targetPage = 1) => {
     try {
-      const res = await api.getWishlist();
-      if (res.data) setItems(res.data);
-      setLoadError(res.error || '');
+      const res = await api.getWishlistPage(targetPage, 20);
+      if (res.error) {
+        setLoadError(res.error);
+      } else {
+        setLoadError('');
+        setTotal(res.total);
+        setPage(targetPage);
+        setTotalPages(res.totalPages);
+        setItems((prev) => {
+          if (targetPage === 1) return res.data;
+          const seen = new Set(prev.map((i) => i.id));
+          return [...prev, ...res.data.filter((i) => !seen.has(i.id))];
+        });
+      }
     } catch {
       setLoadError('Could not load your wishlist. Check your connection.');
     } finally {
       setLoading(false);
       setRefreshing(false);
+      setLoadingMore(false);
     }
   }, []);
+
+  const loadMore = () => {
+    if (loading || loadingMore || refreshing || page >= totalPages) return;
+    setLoadingMore(true);
+    void load(page + 1);
+  };
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -60,6 +93,7 @@ export default function WishlistScreen() {
     }
     if (res.data) {
       setItems((prev) => prev.filter((i) => i.productId !== productId));
+      setTotal((t) => Math.max(0, t - 1));
     }
   };
 
@@ -75,12 +109,18 @@ export default function WishlistScreen() {
     <View style={[s.root, { paddingTop: insets.top }]}>
       {/* Header */}
       <View style={s.header}>
-        <Pressable onPress={goBack} hitSlop={10} style={s.backBtn}>
+        <Pressable
+          onPress={goBack}
+          hitSlop={10}
+          style={s.backBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <Feather name="arrow-left" size={20} color={C.ink} />
         </Pressable>
         <View style={{ flex: 1, marginLeft: 12 }}>
           <Text style={s.eyebrow}>YOUR COLLECTION</Text>
-          <Text style={s.title}>Wishlist</Text>
+          <Text style={s.title}>Wishlist{total > 0 ? ` (${total})` : ''}</Text>
         </View>
       </View>
 
@@ -91,7 +131,7 @@ export default function WishlistScreen() {
           message={loadError}
           onRetry={() => {
             setLoading(true);
-            void load();
+            void load(1);
           }}
         />
       ) : items.length === 0 ? (
@@ -113,10 +153,28 @@ export default function WishlistScreen() {
           keyExtractor={(i) => i.id}
           contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 24, gap: 12 }}
           showsVerticalScrollIndicator={false}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.4}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={{ paddingVertical: 16, alignItems: 'center' }}>
+                <ActivityIndicator color={C.sage} />
+              </View>
+            ) : items.length > 0 && page < totalPages ? (
+              <Pressable
+                style={{ alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 10 }}
+                onPress={loadMore}
+              >
+                <Text style={{ fontFamily: F.sans, fontSize: 12.5, color: C.sage, fontWeight: '600' }}>
+                  Load more saved items
+                </Text>
+              </Pressable>
+            ) : undefined
+          }
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); load(); }}
+              onRefresh={() => { setRefreshing(true); void load(1); }}
               tintColor={C.sage}
               colors={[C.sage]}
             />
@@ -145,7 +203,22 @@ export default function WishlistScreen() {
                     )}
                   </Text>
                   <Text style={s.productTitle} numberOfLines={2}>{p.title}</Text>
-                  <Text style={s.productPrice}>{formatCurrency(price)}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Text style={s.productPrice}>{formatCurrency(price)}</Text>
+                    <Pressable
+                      style={[s.addBtn, p.stock <= 0 && { opacity: 0.45 }]}
+                      disabled={p.stock <= 0}
+                      hitSlop={6}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        addToCart(p, 1);
+                      }}
+                      accessibilityLabel={`Add ${p.title} to bag`}
+                    >
+                      <Feather name="shopping-bag" size={12} color={C.sage} />
+                      <Text style={s.addBtnText}>{p.stock > 0 ? 'Add' : 'Out'}</Text>
+                    </Pressable>
+                  </View>
                 </View>
                 <Pressable
                   style={s.heartBtn}
@@ -233,6 +306,16 @@ const s = StyleSheet.create({
   brandName: { fontFamily: F.sansRegular, fontSize: 11, color: C.ink2, marginBottom: 2 },
   productTitle: { fontFamily: F.sans, fontSize: 13.5, color: C.ink, fontWeight: '600', marginBottom: 4 },
   productPrice: { fontFamily: F.sans, fontSize: 14, color: C.sage, fontWeight: '700' },
+  addBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EDF5EF',
+    borderRadius: R.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  addBtnText: { fontFamily: F.sans, fontSize: 11.5, color: C.sage, fontWeight: '700' },
   heartBtn: {
     width: 36,
     height: 36,

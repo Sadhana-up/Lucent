@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { authClient } from '../../lib/auth-client';
 import { F, R } from './theme';
@@ -10,6 +10,7 @@ import { F, R } from './theme';
 export function ImpersonationBanner() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const pathname = usePathname();
   const { data: session, refetch } = authClient.useSession();
   const [stopping, setStopping] = useState(false);
 
@@ -27,7 +28,11 @@ export function ImpersonationBanner() {
         return;
       }
       await refetch();
-      router.replace('/(app)/(tabs)/dashboard');
+      // Staying on the Account tab keeps the admin dashboard in place; other
+      // screens return to the account area after ending impersonation.
+      if (!pathname.includes('/dashboard')) {
+        router.replace('/(app)/(tabs)/dashboard');
+      }
     } catch {
       Alert.alert('Could not stop impersonating', 'Please try again.');
     } finally {

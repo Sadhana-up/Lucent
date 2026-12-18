@@ -8,11 +8,13 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Feather } from '@expo/vector-icons';
 import { C, F, R } from '../../components/lucent/theme';
+import { RequireAuth, safeNext } from '../../components/lucent/require-auth';
+import { authClient } from '../../lib/auth-client';
 import { api } from '../../lib/api';
 
 const SKIN_TYPES = [
@@ -35,8 +37,19 @@ const SKIN_CONCERNS = [
   'Dullness & Lack of Glow',
 ];
 
-export default function OnboardingScreen() {
+export default function OnboardingRoute() {
+  return (
+    <RequireAuth next="/(app)/onboarding">
+      <OnboardingScreen />
+    </RequireAuth>
+  );
+}
+
+function OnboardingScreen() {
   const router = useRouter();
+  const { refetch: refetchSession } = authClient.useSession();
+  const params = useLocalSearchParams<{ next?: string }>();
+  const next = safeNext(params.next);
   const insets = useSafeAreaInsets();
 
   const [step, setStep] = useState(1);
@@ -72,7 +85,10 @@ export default function OnboardingScreen() {
         Alert.alert('Could not save your setup', res.error);
         return;
       }
-      router.replace(skip ? '/(app)/(tabs)' : '/(app)/(tabs)');
+      // The app layout gates onboarding on the cached session user, so refresh
+      // the session before navigating or it will bounce us right back here.
+      await refetchSession().catch(() => undefined);
+      router.replace((next ?? '/(app)/(tabs)') as never);
     } catch (err) {
       console.error('Onboarding error:', err);
       Alert.alert('Could not save your setup', 'Please check your connection and try again.');
@@ -213,15 +229,15 @@ export default function OnboardingScreen() {
       <View style={[s.trustRow, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <View style={s.trustItem}>
           <Feather name="shield" size={12} color={C.muted} />
-          <Text style={s.trustText}>Science-backed</Text>
+          <Text style={s.trustText}>Verified sellers</Text>
         </View>
         <View style={s.trustItem}>
           <Feather name="heart" size={12} color={C.muted} />
-          <Text style={s.trustText}>Clean beauty</Text>
+          <Text style={s.trustText}>Personalized picks</Text>
         </View>
         <View style={s.trustItem}>
           <Feather name="star" size={12} color={C.muted} />
-          <Text style={s.trustText}>Free AI analysis</Text>
+          <Text style={s.trustText}>AI skin advisor</Text>
         </View>
       </View>
       {saving && (

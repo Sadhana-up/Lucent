@@ -53,7 +53,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.flex}>
       <SafeAreaProvider>
-        <StatusBar style="dark" />
+        <StatusBar style={showSplash ? 'light' : 'dark'} />
         <SplashDoneContext.Provider value={splashDone}>
           {/* The rolling ball plays the transition, so the native stack animation is off. */}
           <BallTransitionProvider>

@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { sendPushToUser } from "@/lib/push";
 import {
   sendBuyerOrderUpdateEmail,
   sendNewOrderSellerEmail,
@@ -97,6 +98,21 @@ async function createNotification(input: {
       dedupeKey: input.dedupeKey,
       data: input.data,
     },
+  });
+
+  // Expo push is best-effort; in-app inbox + email remain the source of truth.
+  void sendPushToUser(input.userId, {
+    title: input.title,
+    body: input.body,
+    data: {
+      ...(input.data && typeof input.data === "object" && !Array.isArray(input.data)
+        ? (input.data as Record<string, unknown>)
+        : {}),
+      orderId: input.orderId,
+      type: input.type,
+    },
+  }).catch((error) => {
+    console.error("[push] delivery failed:", error instanceof Error ? error.name : "unknown");
   });
 }
 

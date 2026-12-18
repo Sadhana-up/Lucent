@@ -12,6 +12,17 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/downloads/:path*",
+        headers: [
+          { key: "Content-Type", value: "application/vnd.android.package-archive" },
+          {
+            key: "Content-Disposition",
+            value: 'attachment; filename="lucent-android.apk"',
+          },
+          { key: "Cache-Control", value: "public, max-age=3600, must-revalidate" },
+        ],
+      },
+      {
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
