@@ -11,7 +11,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lucent -d lucent_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-lucent} -d $${POSTGRES_DB:-lucent_db}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -45,6 +45,9 @@ services:
       # injected at runtime via `environment` below.
       args:
         - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-https://lucentnepal.com}
+        - NEXT_PUBLIC_APPLE_ENABLED=${NEXT_PUBLIC_APPLE_ENABLED:-}
+        - NEXT_PUBLIC_CHAT_API_BASE=${NEXT_PUBLIC_CHAT_API_BASE:-/api/chat}
+        - MOBILE_APK_URL=${MOBILE_APK_URL:-}
     container_name: lucent-nextjs
     restart: unless-stopped
     environment:
@@ -53,12 +56,23 @@ services:
       - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
       - BETTER_AUTH_URL=${BETTER_AUTH_URL:-https://lucentnepal.com}
       - CHAT_BACKEND_URL=http://fastapi:8000
-      - NEXT_PUBLIC_CHAT_API_BASE=/api/chat
+      - NEXT_PUBLIC_CHAT_API_BASE=${NEXT_PUBLIC_CHAT_API_BASE:-/api/chat}
+      - NEXT_PUBLIC_APPLE_ENABLED=${NEXT_PUBLIC_APPLE_ENABLED:-}
+      - MOBILE_APK_URL=${MOBILE_APK_URL:-}
       - INTERNAL_API_KEY=${INTERNAL_API_KEY}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
+      - APPLE_CLIENT_ID=${APPLE_CLIENT_ID:-}
+      - APPLE_APP_BUNDLE_IDENTIFIER=${APPLE_APP_BUNDLE_IDENTIFIER:-}
+      - APPLE_TEAM_ID=${APPLE_TEAM_ID:-}
+      - APPLE_KEY_ID=${APPLE_KEY_ID:-}
+      - APPLE_PRIVATE_KEY=${APPLE_PRIVATE_KEY:-}
+      - APPLE_CLIENT_SECRET=${APPLE_CLIENT_SECRET:-}
       - RESEND_API_KEY=${RESEND_API_KEY}
       - EMAIL_FROM=${EMAIL_FROM}
+      - EXPO_ACCESS_TOKEN=${EXPO_ACCESS_TOKEN:-}
+      - NOMINATIM_BASE_URL=${NOMINATIM_BASE_URL:-}
+      - NOMINATIM_USER_AGENT=${NOMINATIM_USER_AGENT:-}
       - TRUSTED_ORIGINS=${TRUSTED_ORIGINS:-https://lucentnepal.com}
       - NEXTAUTH_URL=${BETTER_AUTH_URL:-https://lucentnepal.com}
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-https://lucentnepal.com}
